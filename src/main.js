@@ -140,10 +140,119 @@ const swordGeo = new THREE.BoxGeometry(0.32, 4.8, 0.16);
 const assets = new AssetLibrary();
 const sfx = new SFX();
 
-// GPU InstancedMesh registries (12 zombie batches + 4 gore gib batches!)
+// GPU InstancedMesh registries:
+// - 12 live zombie batches (2,400+ active)
+// - 4 flying gib batches + 4 PERMANENT grounded severed-part batches (3,000 EACH = 12,000 permanent!)
+// - 1 PERMANENT fallen whole-corpse batch (4,500 permanent!) -> 16,500+ NEVER-VANISHING CORPSES!
+// - 1 juicy 3D blood-glob burst fountain batch (2,200 droplets!)
 const zInst = {};
-const gibInst = {};
+const flyGibInst = {};
+const permGibInst = {};
+const permGibCount = {};
+let corpseBodyInst = null;
+let corpseBodyCount = 0;
+let bloodGlobInst = null;
+const PERM_GIB_CAP = 3000;
+const PERM_BODY_CAP = 4500;
+const BLOOD_GLOB_CAP = 2200;
 const dummy = new THREE.Object3D();
+
+// ==================== PERSISTENT 2048x2048 NEVER-DRYING "SEA OF BLOOD" CANVAS ====================
+const BLOOD_TEX_SIZE = 2048;
+const BLOOD_WORLD_SPAN = 540; // covers -270..+270m
+const bloodCanvas = document.createElement('canvas');
+bloodCanvas.width = BLOOD_TEX_SIZE;
+bloodCanvas.height = BLOOD_TEX_SIZE;
+const bloodCtx = bloodCanvas.getContext('2d');
+const bloodTex = new THREE.CanvasTexture(bloodCanvas);
+bloodTex.colorSpace = THREE.SRGBColorSpace;
+bloodTex.anisotropy = 8;
+let bloodSeaMesh = null;
+let bloodTexDirty = false;
+let bloodFlushTimer = 0;
+const pileHeightMap = new Map(); // 2.5m x 2.5m corpse stacking heightmap!
+
+function clearBloodSea() {
+  bloodCtx.clearRect(0, 0, BLOOD_TEX_SIZE, BLOOD_TEX_SIZE);
+  bloodTex.needsUpdate = true;
+  bloodTexDirty = false;
+  pileHeightMap.clear();
+}
+
+function paintBloodSea(wx, wz, worldRadius, splashes = 3) {
+  if (S.mapId === 'bridge' && !isOnBridgeDeck(wx, wz)) return;
+  const u = (wx + BLOOD_WORLD_SPAN * 0.5) / BLOOD_WORLD_SPAN;
+  const v = (wz + BLOOD_WORLD_SPAN * 0.5) / BLOOD_WORLD_SPAN;
+  if (u < 0 || u > 1 || v < 0 || v > 1) return;
+  const cx = u * BLOOD_TEX_SIZE;
+  const cy = v * BLOOD_TEX_SIZE;
+  const pxR = Math.max(4, (worldRadius / BLOOD_WORLD_SPAN) * BLOOD_TEX_SIZE);
+
+  // Thick glossy dark-venous center + juicy bright arterial crimson outer splash!
+  const grad = bloodCtx.createRadialGradient(cx, cy, pxR * 0.12, cx, cy, pxR);
+  grad.addColorStop(0.0, 'rgba(72, 2, 5, 0.94)');
+  grad.addColorStop(0.55, 'rgba(128, 6, 11, 0.86)');
+  grad.addColorStop(0.85, 'rgba(155, 10, 14, 0.52)');
+  grad.addColorStop(1.0, 'rgba(110, 4, 8, 0.0)');
+  bloodCtx.fillStyle = grad;
+  bloodCtx.beginPath();
+  bloodCtx.arc(cx, cy, pxR, 0, Math.PI * 2);
+  bloodCtx.fill();
+
+  // Organic bursting blood lobes & arterial spray droplets around the main pool
+  for (let i = 0; i < splashes; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const d = pxR * (0.35 + Math.random() * 0.95);
+    const r = pxR * (0.14 + Math.random() * 0.36);
+    const sx = cx + Math.cos(a) * d;
+    const sy = cy + Math.sin(a) * d;
+    bloodCtx.fillStyle = i % 2 === 0 ? 'rgba(110, 4, 8, 0.84)' : 'rgba(148, 8, 12, 0.72)';
+    bloodCtx.beginPath();
+    bloodCtx.ellipse(sx, sy, r * 1.35, r * 0.72, a, 0, Math.PI * 2);
+    bloodCtx.fill();
+  }
+  bloodTexDirty = true;
+}
+
+function getPileY(x, z) {
+  const k = ((x / 2.5) | 0) + ',' + ((z / 2.5) | 0);
+  const h = pileHeightMap.get(k) || 0;
+  pileHeightMap.set(k, Math.min(3.4, h + 0.11));
+  return h;
+}
+
+function addPermanentGib(type, x, z, rx, ry, rz, s) {
+  const im = permGibInst[type];
+  if (!im) return;
+  const slot = permGibCount[type] % PERM_GIB_CAP;
+  const py = getPileY(x, z) + 0.14;
+  dummy.position.set(x, py, z);
+  dummy.rotation.set(rx, ry, rz);
+  dummy.scale.setScalar(s);
+  dummy.updateMatrix();
+  im.setMatrixAt(slot, dummy.matrix);
+  permGibCount[type]++;
+  im.count = Math.min(PERM_GIB_CAP, permGibCount[type]);
+  im.instanceMatrix.needsUpdate = true;
+  S.permCorpseTotal++;
+}
+
+function addPermanentCorpseBody(x, z, rotY) {
+  if (!corpseBodyInst) return;
+  if (S.mapId === 'bridge' && !isOnBridgeDeck(x, z)) return;
+  const slot = corpseBodyCount % PERM_BODY_CAP;
+  const py = getPileY(x, z) + 0.22;
+  const faceDown = Math.random() < 0.5;
+  dummy.position.set(x, py, z);
+  dummy.rotation.set(faceDown ? Math.PI * 0.48 : -Math.PI * 0.48, rotY + (Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 0.35);
+  dummy.scale.set(1.0, 0.88, 1.0);
+  dummy.updateMatrix();
+  corpseBodyInst.setMatrixAt(slot, dummy.matrix);
+  corpseBodyCount++;
+  corpseBodyInst.count = Math.min(PERM_BODY_CAP, corpseBodyCount);
+  corpseBodyInst.instanceMatrix.needsUpdate = true;
+  S.permCorpseTotal++;
+}
 
 function initInstancedMeshes() {
   for (const t of ZOMBIE_TYPES) {
@@ -156,14 +265,61 @@ function initInstancedMeshes() {
     zInst[t] = im;
   }
   for (const g of GIB_TYPES) {
-    const im = new THREE.InstancedMesh(assets.instGeos[g], assets.mats.instancedGib, 260);
-    im.castShadow = false;
-    im.receiveShadow = true;
-    im.frustumCulled = false;
-    im.count = 0;
-    instGroup.add(im);
-    gibInst[g] = im;
+    const fly = new THREE.InstancedMesh(assets.instGeos[g], assets.mats.instancedGib, 360);
+    fly.castShadow = false; fly.receiveShadow = true; fly.frustumCulled = false; fly.count = 0;
+    instGroup.add(fly);
+    flyGibInst[g] = fly;
+
+    const perm = new THREE.InstancedMesh(assets.instGeos[g], assets.mats.instancedGib, PERM_GIB_CAP);
+    perm.castShadow = false; perm.receiveShadow = true; perm.frustumCulled = false; perm.count = 0;
+    instGroup.add(perm);
+    permGibInst[g] = perm;
+    permGibCount[g] = 0;
   }
+
+  // Permanent blood-soaked whole zombie corpses piling up on the battlefield!
+  const corpseMat = assets.mats.instancedZombie.clone();
+  corpseMat.color = new THREE.Color(0x6e282c); // soaked in dark crimson blood
+  corpseMat.roughness = 0.24;
+  corpseBodyInst = new THREE.InstancedMesh(assets.instGeos.z_walker, corpseMat, PERM_BODY_CAP);
+  corpseBodyInst.castShadow = false;
+  corpseBodyInst.receiveShadow = true;
+  corpseBodyInst.frustumCulled = false;
+  corpseBodyInst.count = 0;
+  instGroup.add(corpseBodyInst);
+
+  // Juicy high-pressure 3D wet blood globs & flying crimson ribbons (2,200 capacity!)
+  const globGeo = new THREE.SphereGeometry(0.24, 7, 5);
+  const globMat = new THREE.MeshStandardMaterial({
+    color: 0x8c0408, roughness: 0.06, metalness: 0.12, envMapIntensity: 1.7,
+  });
+  bloodGlobInst = new THREE.InstancedMesh(globGeo, globMat, BLOOD_GLOB_CAP);
+  bloodGlobInst.castShadow = false;
+  bloodGlobInst.receiveShadow = false;
+  bloodGlobInst.frustumCulled = false;
+  bloodGlobInst.count = 0;
+  instGroup.add(bloodGlobInst);
+
+  // Glossy wet persistent 2048x2048 Sea-of-Blood floor overlay (NEVER DRIES!)
+  const seaNorm = assets.tex.flesh_normal ? assets.tex.flesh_normal.clone() : null;
+  if (seaNorm) { seaNorm.wrapS = THREE.RepeatWrapping; seaNorm.wrapT = THREE.RepeatWrapping; seaNorm.repeat.set(52, 52); seaNorm.needsUpdate = true; }
+  const seaMat = new THREE.MeshStandardMaterial({
+    map: bloodTex,
+    normalMap: seaNorm,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.06,
+    metalness: 0.15,
+    envMapIntensity: 1.85,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+  bloodSeaMesh = new THREE.Mesh(new THREE.PlaneGeometry(BLOOD_WORLD_SPAN, BLOOD_WORLD_SPAN), seaMat);
+  bloodSeaMesh.rotation.x = -Math.PI / 2;
+  bloodSeaMesh.position.y = 0.08;
+  bloodSeaMesh.receiveShadow = true;
+  instGroup.add(bloodSeaMesh);
 }
 
 // ==================== 2. GAME STATE & SPATIAL HASH GRID ====================
@@ -171,7 +327,7 @@ const S = {
   running: false, over: false, elapsed: 0,
   mapId: 'city', tool: 'grinder',
   funds: 5500, gateHp: 2600, gateMax: 2600, wave: 1, waveT: 16, kills: 0, combo: 0, comboT: 0,
-  bossCycle: 0,
+  bossCycle: 0, bloodLiters: 0, permCorpseTotal: 0,
   cd: { tank: 0, airstrike: 0, laser: 0, swords: 0, kaiju: 0, nuke: 0 },
   camTx: 0, camTz: 0, camYaw: 0.42, camPitch: 0.72, camDist: 128, camShake: 0,
   aimX: 0, aimZ: -45, leftHold: false, rightDrag: false, lastM: { x: 0, y: 0 },
@@ -179,7 +335,7 @@ const S = {
   nukeFlash: 0, bloodVig: 0, flashLife: 0,
   zombies: [], bosses: [], defs: [], fuelTanks: [], tanks: [], jets: [], missiles: [], shells: [],
   acidGlobs: [], nukes: [], mushrooms: [], rings: [], bolts: [], rains: [], mechs: [], fireballs: [],
-  sparks: [], smokePuffs: [], gibs: [], groundedGibs: [], decals: [], acidPools: [], burningWrecks: [],
+  bloodGlobs: [], bloodPops: [], smokePuffs: [], gibs: [], decals: [], acidPools: [], burningWrecks: [],
 };
 
 // Ultra-fast Spatial Hash Grid (12m cells) for 2,400+ zombies at 60 FPS!
@@ -236,18 +392,21 @@ function triggerFlash(x, y, z, hex, intensity = 32, dur = 0.22) {
   S.flashLife = Math.max(S.flashLife, dur);
 }
 
-// ==================== 3. MASSIVE INSTANCED GORE, DECALS & SMOKE ====================
+// ==================== 3. SEA OF BLOOD, JUICY "爆浆" POPS & PERMANENT CORPSES ====================
 function spawnDecal(x, z, size, type = 'blood') {
-  if (S.decals.length >= 1400) {
+  if (type === 'blood') {
+    // Paint directly onto the NEVER-DRYING 2048x2048 Sea-of-Blood texture!
+    paintBloodSea(x, z, size * 0.95, 4);
+    S.bloodLiters += size * 1.4;
+    return;
+  }
+  if (S.decals.length >= 420) {
     const old = S.decals.shift();
     fxGroup.remove(old);
   }
-  const mat = type === 'crater'
-    ? assets.mats.craterDecal
-    : assets.bloodMats[Math.floor(Math.random() * assets.bloodMats.length)];
-  const m = new THREE.Mesh(decalGeo, mat);
+  const m = new THREE.Mesh(decalGeo, assets.mats.craterDecal);
   m.receiveShadow = true;
-  m.position.set(x, 0.06 + (S.decals.length % 28) * 0.002, z);
+  m.position.set(x, 0.06 + (S.decals.length % 20) * 0.002, z);
   m.rotation.y = Math.random() * Math.PI * 2;
   m.scale.set(size * (0.85 + Math.random() * 0.35), 1, size * (0.85 + Math.random() * 0.35));
   fxGroup.add(m);
@@ -256,7 +415,7 @@ function spawnDecal(x, z, size, type = 'blood') {
 
 function spawnAcidPool(x, z, r = 5.6, dur = 6.5) {
   const m = new THREE.Mesh(decalGeo, assets.mats.acidDecal);
-  m.position.set(x, 0.10, z);
+  m.position.set(x, 0.11, z);
   m.rotation.y = Math.random() * Math.PI * 2;
   m.scale.set(r * 2, 1, r * 2);
   fxGroup.add(m);
@@ -264,7 +423,7 @@ function spawnAcidPool(x, z, r = 5.6, dur = 6.5) {
 }
 
 function spawnSmoke(x, y, z, scale = 5.5, isBloodMist = false, life = 1.9) {
-  if (S.smokePuffs.length >= 150) {
+  if (S.smokePuffs.length >= 180) {
     const old = S.smokePuffs.shift();
     fxGroup.remove(old.mesh);
     old.mat.dispose();
@@ -276,44 +435,69 @@ function spawnSmoke(x, y, z, scale = 5.5, isBloodMist = false, life = 1.9) {
   fxGroup.add(sp);
   S.smokePuffs.push({
     mesh: sp, mat, maxS: scale, life, maxL: life,
-    vx: (Math.random() - 0.5) * (isBloodMist ? 6.5 : 3.2),
-    vy: isBloodMist ? (2.2 + Math.random() * 3.0) : (5.0 + Math.random() * 4.5),
-    vz: (Math.random() - 0.5) * (isBloodMist ? 6.5 : 3.2),
-    baseOp: isBloodMist ? 0.78 : 0.68,
+    vx: (Math.random() - 0.5) * (isBloodMist ? 7.5 : 3.2),
+    vy: isBloodMist ? (2.8 + Math.random() * 3.8) : (5.0 + Math.random() * 4.5),
+    vz: (Math.random() - 0.5) * (isBloodMist ? 7.5 : 3.2),
+    baseOp: isBloodMist ? 0.88 : 0.68,
   });
 }
 
-const bloodDropMat = new THREE.MeshStandardMaterial({ color: 0x5c0306, roughness: 0.1 });
-function spawnBloodDroplet(x, y, z, spd = 16) {
-  if (S.sparks.length >= 220) return;
-  const m = new THREE.Mesh(sphereGeo, bloodDropMat);
-  m.scale.set(0.18, 0.18, 0.30);
-  m.position.set(x, y, z);
-  fxGroup.add(m);
-  const a = Math.random() * Math.PI * 2, s = (0.35 + Math.random() * 0.95) * spd;
-  S.sparks.push({ mesh: m, vx: Math.cos(a) * s, vy: 5 + Math.random() * 14, vz: Math.sin(a) * s, life: 0.42 + Math.random() * 0.3 });
+function spawnBloodDroplet(x, y, z, spd = 18, big = false) {
+  if (S.bloodGlobs.length >= BLOOD_GLOB_CAP) S.bloodGlobs.shift();
+  const a = Math.random() * Math.PI * 2;
+  const s = (0.35 + Math.random() * 1.05) * spd;
+  S.bloodGlobs.push({
+    x, y, z,
+    vx: Math.cos(a) * s, vy: 7 + Math.random() * (spd * 0.85), vz: Math.sin(a) * s,
+    s: big ? (1.2 + Math.random() * 1.1) : (0.65 + Math.random() * 0.85),
+    life: 1.4,
+  });
 }
 
-function spawnDismemberment(x, y, z, parts = 3, force = 16) {
-  if (Math.random() < 0.75) spawnDecal(x + (Math.random() - 0.5) * 2.2, z + (Math.random() - 0.5) * 2.2, 3.2 + Math.random() * 3.0, 'blood');
-  if (Math.random() < 0.35) spawnSmoke(x, Math.max(1.0, y), z, 3.6 + Math.random() * 2.4, true, 0.78);
+const bloodPopMat = new THREE.MeshStandardMaterial({ color: 0x99040a, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.88, depthWrite: false });
+function spawnBloodPop(x, y, z, maxR = 2.6) {
+  if (S.bloodPops.length >= 60) { const old = S.bloodPops.shift(); fxGroup.remove(old.mesh); }
+  const m = new THREE.Mesh(sphereGeo, bloodPopMat);
+  m.position.set(x, y, z);
+  m.scale.setScalar(0.35);
+  fxGroup.add(m);
+  S.bloodPops.push({ mesh: m, maxR, life: 0.16, maxL: 0.16 });
+}
 
+function spawnDismemberment(x, y, z, parts = 3, force = 18, dropBody = true, rotY = 0) {
+  // 1. Paint HUGE permanent wet blood pool onto the 2048x2048 Sea-of-Blood!
+  paintBloodSea(x, z, 3.8 + Math.random() * 2.8, 6);
+  S.bloodLiters += 6.5 + Math.random() * 4.0;
+
+  // 2. Juicy "爆浆" crimson pop globe + dense arterial mist cloud!
+  spawnBloodPop(x, Math.max(0.9, y + 0.5), z, 2.0 + Math.random() * 1.4);
+  if (Math.random() < 0.65) spawnSmoke(x, Math.max(1.1, y + 0.4), z, 4.4 + Math.random() * 2.8, true, 0.95);
+
+  // 3. Permanent fallen whole corpse soaked in blood (NEVER DISAPPEARS!)
+  if (dropBody) addPermanentCorpseBody(x + (Math.random() - 0.5) * 0.8, z + (Math.random() - 0.5) * 0.8, rotY);
+
+  // 4. Flying severed heads, ribcage torsos, limbs -> bounce, splash blood, & STAY PERMANENTLY!
   for (let i = 0; i < parts; i++) {
-    if (S.gibs.length >= 260) S.gibs.shift();
+    if (S.gibs.length >= 340) {
+      // Settle oldest flying gib permanently right where it is instead of deleting it!
+      const old = S.gibs.shift();
+      addPermanentGib(old.type, old.x, old.z, old.rx, old.ry, old.rz, old.s);
+    }
     const type = GIB_TYPES[Math.floor(Math.random() * GIB_TYPES.length)];
-    const a = Math.random() * Math.PI * 2, sp = (0.35 + Math.random() * 0.95) * force;
+    const a = Math.random() * Math.PI * 2, sp = (0.38 + Math.random() * 0.95) * force;
     S.gibs.push({
-      type, x: x + (Math.random() - 0.5) * 0.6, y: Math.max(0.5, y + Math.random() * 0.7), z: z + (Math.random() - 0.5) * 0.6,
-      vx: Math.cos(a) * sp, vy: 6 + Math.random() * force * 0.72, vz: Math.sin(a) * sp,
+      type, x: x + (Math.random() - 0.5) * 0.6, y: Math.max(0.6, y + Math.random() * 0.8), z: z + (Math.random() - 0.5) * 0.6,
+      vx: Math.cos(a) * sp, vy: 7 + Math.random() * force * 0.78, vz: Math.sin(a) * sp,
       rx: Math.random() * 6, ry: Math.random() * 6, rz: Math.random() * 6,
-      sx: (Math.random() - 0.5) * 16, sz: (Math.random() - 0.5) * 16,
-      s: type === 'gore_gib' ? (0.85 + Math.random() * 0.85) : (1.0 + Math.random() * 0.22),
-      bounces: 0, life: 3.0,
+      sx: (Math.random() - 0.5) * 18, sz: (Math.random() - 0.5) * 18,
+      s: type === 'gore_gib' ? (0.95 + Math.random() * 0.9) : (1.05 + Math.random() * 0.25),
+      bounces: 0, life: 3.2,
     });
   }
-  if (Math.random() < 0.5) {
-    for (let i = 0; i < 3; i++) spawnBloodDroplet(x, Math.max(0.8, y), z, force * 0.9);
-  }
+
+  // 5. High-pressure juicy 爆浆 blood geyser fountain (8-12 3D glossy globs painting blood on landing!)
+  const drops = Math.min(12, 6 + parts * 2);
+  for (let i = 0; i < drops; i++) spawnBloodDroplet(x, Math.max(0.9, y + 0.4), z, force * 1.05, i < 3);
   sfx.splat();
 }
 
@@ -648,34 +832,41 @@ function spawnColossalBoss() {
   feed(`🚨 ${spec.name} 踏碎城区大道降临（血量 ${spec.hp.toLocaleString()}）！`, 'danger');
 }
 
-function killZombie(zb, force = 16, gibParts = 2) {
+function killZombie(zb, force = 18, gibParts = 3) {
   if (zb.dead) return;
   zb.dead = true;
   S.funds += zb.rw;
-  S.bloodVig = Math.min(0.92, S.bloodVig + 0.025);
-  spawnDismemberment(zb.x, Math.max(0.6, zb.y), zb.z, gibParts, force);
+  S.bloodVig = Math.min(0.92, S.bloodVig + 0.032);
+  spawnDismemberment(zb.x, Math.max(0.6, zb.y), zb.z, gibParts, force, zb.type !== 'flyer', zb.rotY);
 
   if (zb.type === 'boomer') {
     spawnAcidPool(zb.x, zb.z, 6.2, 7.0);
+    paintBloodSea(zb.x, zb.z, 9.5, 10);
     aoeBlast(zb.x, zb.z, 11, 240, 24, 0x628a24, false, true);
   } else if (zb.type === 'bomber') {
+    paintBloodSea(zb.x, zb.z, 9.0, 10);
     aoeBlast(zb.x, zb.z, 12, 300, 28, 0xff5a18, true, true);
   }
 }
 
 function destroyBoss(idx) {
   const b = S.bosses[idx];
-  spawnDismemberment(b.x, 12, b.z, 30, 34);
+  // Colossal Boss explodes into a massive 28m lake of blood + 45 permanent severed chunks + 60 blood globs!
+  paintBloodSea(b.x, b.z, 28.0, 24);
+  S.bloodLiters += 650;
+  spawnBloodPop(b.x, 12, b.z, 16.0);
+  spawnDismemberment(b.x, 12, b.z, 36, 36, false, 0);
+  for (let k = 0; k < 50; k++) spawnBloodDroplet(b.x, 12, b.z, 34, true);
   spawnDecal(b.x, b.z, 26, 'crater');
   spawnRing(b.x, b.z, 42, 0x9e1c20);
-  for (let k = 0; k < 6; k++) spawnSmoke(b.x + (Math.random() - 0.5) * 14, 8 + k * 4, b.z + (Math.random() - 0.5) * 14, 16, true, 2.2);
+  for (let k = 0; k < 8; k++) spawnSmoke(b.x + (Math.random() - 0.5) * 16, 8 + k * 4, b.z + (Math.random() - 0.5) * 16, 20, true, 2.8);
   entityGroup.remove(b.mesh);
   S.bosses.splice(idx, 1);
   S.funds += b.reward;
   addKills(80);
   sfx.nuke();
   S.camShake = 2.0;
-  feed(`🏆 ${b.name} 被轰碎肢解！奖励 $${b.reward.toLocaleString()}！`, 'green');
+  feed(`🏆 ${b.name} 爆浆成漫天血雨与血海！奖励 $${b.reward.toLocaleString()}！`, 'green');
 }
 
 function detonateFuelTank(ft) {
@@ -811,10 +1002,14 @@ function resetMatch() {
   clearGroup(fxGroup);
   S.zombies = []; S.bosses = []; S.defs = []; S.tanks = []; S.jets = [];
   S.missiles = []; S.shells = []; S.acidGlobs = []; S.nukes = []; S.mushrooms = []; S.rings = [];
-  S.bolts = []; S.rains = []; S.mechs = []; S.fireballs = []; S.sparks = [];
-  S.smokePuffs = []; S.gibs = []; S.groundedGibs = []; S.decals = []; S.acidPools = [];
+  S.bolts = []; S.rains = []; S.mechs = []; S.fireballs = []; S.bloodGlobs = []; S.bloodPops = [];
+  S.smokePuffs = []; S.gibs = []; S.decals = []; S.acidPools = [];
+  S.bloodLiters = 0; S.permCorpseTotal = 0;
   for (const t of ZOMBIE_TYPES) zInst[t].count = 0;
-  for (const g of GIB_TYPES) gibInst[g].count = 0;
+  for (const g of GIB_TYPES) { flyGibInst[g].count = 0; permGibInst[g].count = 0; permGibCount[g] = 0; }
+  if (corpseBodyInst) { corpseBodyInst.count = 0; corpseBodyCount = 0; }
+  if (bloodGlobInst) bloodGlobInst.count = 0;
+  clearBloodSea();
 
   buildMap(S.mapId);
   S.over = false; S.elapsed = 0; S.funds = 5500; S.gateHp = 2600; S.gateMax = 2600;
@@ -1433,9 +1628,9 @@ function tick(now) {
       }
     }
 
-    // Instanced Flying + Grounded Dismembered Gore Piles (Up to 800 persistent severed limbs/heads!)
-    const gCounts = {};
-    for (const g of GIB_TYPES) gCounts[g] = 0;
+    // Flying Dismembered Gore Parts -> Bounce, Splash Blood Sea, & Settle PERMANENTLY into 3D Corpse Piles (NEVER DISAPPEAR!)
+    const fCounts = {};
+    for (const g of GIB_TYPES) fCounts[g] = 0;
 
     for (let i = S.gibs.length - 1; i >= 0; i--) {
       const g = S.gibs[i]; g.life -= dt;
@@ -1443,34 +1638,66 @@ function tick(now) {
       g.vy -= 36 * dt; g.rx += g.sx * dt; g.rz += g.sz * dt;
       const fl = (S.mapId === 'bridge' && !isOnBridgeDeck(g.x, g.z)) ? -18 : 0.16;
       if (g.y < fl) {
-        g.y = fl; g.vy *= -0.32; g.vx *= 0.56; g.vz *= 0.56; g.sx *= 0.5; g.sz *= 0.5; g.bounces++;
-        if (g.bounces === 1 && fl > -1 && Math.random() < 0.65) spawnDecal(g.x, g.z, 1.5 + Math.random() * 1.4, 'blood');
-        if (g.bounces >= 2 && Math.abs(g.vy) < 1.2 && fl > -1) {
-          S.groundedGibs.push({ type: g.type, x: g.x, y: 0.14, z: g.z, rx: g.rx, ry: g.ry, rz: g.rz, s: g.s });
-          if (S.groundedGibs.length > 780) S.groundedGibs.shift();
+        g.y = fl; g.vy *= -0.32; g.vx *= 0.54; g.vz *= 0.54; g.sx *= 0.5; g.sz *= 0.5; g.bounces++;
+        if (g.bounces <= 2 && fl > -1) paintBloodSea(g.x, g.z, 1.8 + Math.random() * 1.4, 2);
+        if ((g.bounces >= 2 && Math.abs(g.vy) < 1.5 && fl > -1) || (g.life <= 0 && fl > -1)) {
+          addPermanentGib(g.type, g.x, g.z, g.rx, g.ry, g.rz, g.s);
           S.gibs.splice(i, 1); continue;
         }
       }
-      if (g.life <= 0) { S.gibs.splice(i, 1); continue; }
-      const idx = gCounts[g.type];
-      if (idx < 260) {
-        dummy.position.set(g.x, g.y, g.z); dummy.rotation.set(g.rx, g.ry, g.rz); dummy.scale.setScalar(g.s); dummy.updateMatrix();
-        gibInst[g.type].setMatrixAt(idx, dummy.matrix);
-        gCounts[g.type] = idx + 1;
+      if (g.life <= 0) {
+        if (fl > -1) addPermanentGib(g.type, g.x, g.z, g.rx, g.ry, g.rz, g.s);
+        S.gibs.splice(i, 1); continue;
       }
-    }
-    for (let i = 0; i < S.groundedGibs.length; i++) {
-      const g = S.groundedGibs[i];
-      const idx = gCounts[g.type];
-      if (idx < 260) {
+      const idx = fCounts[g.type];
+      if (idx < 360) {
         dummy.position.set(g.x, g.y, g.z); dummy.rotation.set(g.rx, g.ry, g.rz); dummy.scale.setScalar(g.s); dummy.updateMatrix();
-        gibInst[g.type].setMatrixAt(idx, dummy.matrix);
-        gCounts[g.type] = idx + 1;
+        flyGibInst[g.type].setMatrixAt(idx, dummy.matrix);
+        fCounts[g.type] = idx + 1;
       }
     }
     for (const g of GIB_TYPES) {
-      gibInst[g].count = gCounts[g];
-      gibInst[g].instanceMatrix.needsUpdate = true;
+      flyGibInst[g].count = fCounts[g];
+      flyGibInst[g].instanceMatrix.needsUpdate = true;
+    }
+
+    // Juicy 2,200-Instance 3D Glossy Blood Globs & Spurting Jets (every drop splashes onto the Sea of Blood!)
+    let globCount = 0;
+    for (let i = S.bloodGlobs.length - 1; i >= 0; i--) {
+      const b = S.bloodGlobs[i]; b.life -= dt;
+      b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; b.vy -= 36 * dt;
+      if (b.y <= 0.10) {
+        paintBloodSea(b.x, b.z, 0.9 + b.s * 0.95, 1);
+        S.bloodLiters += 0.35;
+        S.bloodGlobs.splice(i, 1); continue;
+      }
+      if (b.life <= 0) { S.bloodGlobs.splice(i, 1); continue; }
+      if (globCount < BLOOD_GLOB_CAP) {
+        dummy.position.set(b.x, b.y, b.z);
+        dummy.rotation.set(0, Math.atan2(b.vx, b.vz), 0);
+        // Stretch glob along flight velocity for high-pressure arterial jet look!
+        dummy.scale.set(b.s * 0.85, b.s * 0.85, b.s * 2.2);
+        dummy.updateMatrix();
+        bloodGlobInst.setMatrixAt(globCount++, dummy.matrix);
+      }
+    }
+    bloodGlobInst.count = globCount;
+    bloodGlobInst.instanceMatrix.needsUpdate = true;
+
+    // Instant juicy crimson "爆浆" pop globes
+    for (let i = S.bloodPops.length - 1; i >= 0; i--) {
+      const bp = S.bloodPops[i]; bp.life -= dt;
+      const p = 1 - Math.max(0, bp.life / bp.maxL);
+      bp.mesh.scale.setScalar(bp.maxR * (0.25 + p * 0.95));
+      if (bp.life <= 0) { fxGroup.remove(bp.mesh); S.bloodPops.splice(i, 1); }
+    }
+
+    // Flush persistent 2048x2048 Sea-of-Blood canvas to GPU smoothly (up to 16Hz)
+    bloodFlushTimer -= dt;
+    if (bloodTexDirty && bloodFlushTimer <= 0) {
+      bloodTex.needsUpdate = true;
+      bloodTexDirty = false;
+      bloodFlushTimer = 0.06;
     }
 
     // Smoke & VFX updates
@@ -1487,11 +1714,6 @@ function tick(now) {
       const p = 1 - Math.max(0, f.life / f.maxL);
       f.mesh.scale.setScalar(f.maxS * (p < 0.35 ? p / 0.35 : Math.max(0.05, 1 - (p - 0.35) * 1.25)));
       if (f.life <= 0) { fxGroup.remove(f.mesh); S.fireballs.splice(i, 1); }
-    }
-    for (let i = S.sparks.length - 1; i >= 0; i--) {
-      const s = S.sparks[i]; s.life -= dt;
-      s.mesh.position.x += s.vx * dt; s.mesh.position.y = Math.max(0.08, s.mesh.position.y + s.vy * dt); s.mesh.position.z += s.vz * dt; s.vy -= 28 * dt;
-      if (s.life <= 0) { fxGroup.remove(s.mesh); S.sparks.splice(i, 1); }
     }
     for (let i = S.rings.length - 1; i >= 0; i--) {
       const r = S.rings[i]; r.life -= dt;
@@ -1511,7 +1733,7 @@ function tick(now) {
     $('funds-val').textContent = '$' + Math.floor(S.funds).toLocaleString();
     $('swarm-val').textContent = String(S.zombies.length + S.bosses.length);
     $('kills-val').textContent = S.kills.toLocaleString();
-    $('decal-val').textContent = `${S.decals.length} / 残肢 ${S.groundedGibs.length}`;
+    $('decal-val').textContent = `🩸${Math.floor(S.bloodLiters).toLocaleString()}L · 尸山${S.permCorpseTotal.toLocaleString()}`;
     $('perf-val').textContent = `${fps} FPS`;
     if (S.bosses.length > 0) {
       const b = S.bosses[0];

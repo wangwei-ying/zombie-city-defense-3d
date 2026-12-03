@@ -29,17 +29,29 @@ export class SFX {
   }
 
   splat() {
-    if (!this._ok('splat', 0.055)) return;
+    if (!this._ok('splat', 0.042)) return;
     const t = this.ctx.currentTime;
+    // Juicy wet burst pop
+    const o = this.ctx.createOscillator(), og = this.ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(195 + Math.random() * 90, t);
+    o.frequency.exponentialRampToValueAtTime(42, t + 0.065);
+    og.gain.setValueAtTime(0.22, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+    o.connect(og).connect(this.ctx.destination);
+    o.start(t); o.stop(t + 0.075);
+
+    // Wet liquid squelch spray
     const n = this.ctx.createBufferSource();
-    n.buffer = this._noise(0.08);
+    n.buffer = this._noise(0.11);
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(520 + Math.random() * 280, t);
-    bp.Q.value = 1.4;
+    bp.frequency.setValueAtTime(980 + Math.random() * 520, t);
+    bp.frequency.exponentialRampToValueAtTime(320, t + 0.10);
+    bp.Q.value = 2.6;
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.14, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
+    g.gain.setValueAtTime(0.20, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
     n.connect(bp).connect(g).connect(this.ctx.destination);
     n.start(t);
   }
