@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>DEADLOCK 3D — Three.js + Blender PBR 写实城防血腥蹂躏</title>
-  <script type="module" crossorigin src="./assets/index-CPzPNLaw.js"></script>
+  <script type="module" crossorigin src="./assets/index-T8UJ5xhB.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-CrO5d5k2.css">
 </head>
 <body>
@@ -33,18 +33,18 @@
       <div class="spacer"></div>
 
       <div class="card map-switcher">
-        <button class="map-btn active" data-map="city">🏙 都市大道</button>
-        <button class="map-btn" data-map="bridge">🌉 跨海大桥</button>
-        <button class="map-btn" data-map="airport">✈️ 末日机场</button>
+        <button class="map-btn active" data-map="city">🏙 480m 9路口城区</button>
+        <button class="map-btn" data-map="bridge">🌉 480m 四向跨海桥</button>
+        <button class="map-btn" data-map="airport">✈️ 480m 国际机场</button>
       </div>
 
-      <button id="btn-horde" class="act-btn red-btn">🧟 +180 血潮</button>
-      <button id="btn-boss" class="act-btn purple-btn">☠ 16m 尸王</button>
+      <button id="btn-horde" class="act-btn red-btn">🧟 +500 血潮</button>
+      <button id="btn-boss" class="act-btn purple-btn">☠ 32~44m 尸神</button>
     </div>
 
     <div id="boss-bar" class="hidden">
       <div class="boss-head">
-        <span>☠ 16 米骨肋血肉尸王 TITAN</span>
+        <span>☠ 44 米四臂末日尸神 FLESH COLOSSUS</span>
         <strong id="boss-hp-text">100%</strong>
       </div>
       <div class="boss-bg"><div id="boss-fill"></div></div>
@@ -58,11 +58,11 @@
     </div>
 
     <div id="bottom-dock">
-      <div id="mode-tip">左键部署防线或召唤大招 · 右键拖拽旋转视角 · WASD 移动 · 滚轮缩放</div>
+      <div id="mode-tip">左键 360° 部署防线或召唤大招 · 右键拖拽旋转视角 · WASD 移动 · 滚轮缩放到 310m 俯瞰全城</div>
       <div id="tool-bar">
         <button class="tool-btn" data-tool="wall"><span class="hk">1</span><span class="tn">防爆墙</span><span class="tc">$60</span></button>
-        <button class="tool-btn active" data-tool="launchpad"><span class="hk">2</span><span class="tn">弹射板</span><span class="tc">$120</span></button>
-        <button class="tool-btn" data-tool="grinder"><span class="hk">3</span><span class="tn">绞肉机</span><span class="tc">$180</span></button>
+        <button class="tool-btn" data-tool="launchpad"><span class="hk">2</span><span class="tn">弹射板</span><span class="tc">$120</span></button>
+        <button class="tool-btn active" data-tool="grinder"><span class="hk">3</span><span class="tn">绞肉机</span><span class="tc">$180</span></button>
         <button class="tool-btn" data-tool="gatling"><span class="hk">4</span><span class="tn">防空加特林</span><span class="tc">$220</span></button>
         <button class="tool-btn" data-tool="tesla"><span class="hk">5</span><span class="tn">特斯拉电塔</span><span class="tc">$320</span></button>
         <div class="divider"></div>
@@ -78,15 +78,15 @@
 
   <div id="start-overlay" class="overlay">
     <div class="modal">
-      <div class="badge">V2 · 写实战争光影 · 高精雕刻 PBR · 300m 巨型战区</div>
+      <div class="badge">V3 · 480m 9路口全城 · 2,400+ GPU 千尸狂潮 · 44m 摩天楼尸神</div>
       <h1>DEADLOCK CITY DEFENSE 3D</h1>
-      <p id="load-status">正在加载 26 套高精雕刻 Blender PBR 模型与 1024px 真实贴图...</p>
+      <p id="load-status">正在加载 12 种高精雕刻丧尸 + 3 头 44m 巨型尸王...</p>
       <div class="load-bar"><div id="load-fill"></div></div>
       <div class="features">
-        <div>🎬 <b>写实去光污染战场</b><br/>阴沉末日自然日光 + 1024px 法线/粗糙度贴图 + 滚滚爆炸黑烟，彻底消除霓虹光污染</div>
-        <div>🩸 <b>重度肢解与持久尸山</b><br/>900 块多层湿润血泊 + 360 具持久断头/断肢/露骨胸腔尸块 + 枪枪飙血 + 坦克碾出血痕</div>
-        <div>🧟 <b>雕刻级高模 8 种丧尸</b><br/>Subsurf+Displace 腐肉雕刻与露骨伤口（狂奔/毒胖/跳墙/攻城锤/炸弹狂/翼魔/16m尸王）</div>
-        <div>🗺️ <b>3.5 倍超大 300m 地图</b><br/>88m 宽 12 车道双立交都市 · 300m 跨海巨桥（弹飞坠海）· 300m 机场（8 座连爆储油罐）</div>
+        <div>🗺️ <b>480m × 480m 多路口大地图</b><br/>不再是单行道！4 条主干道 + 4 条环城路 = 9 路口 48 栋高楼全城 360° 围攻中央堡垒</div>
+        <div>🧟 <b>2,400+ 同屏 GPU 实例化尸海</b><br/>开局即 650+ 丧尸从 8 个路口狂涌，一键再投 +500，搭配 1,400 血泊 + 800 具持久残肢</div>
+        <div>🧬 <b>12 种雕刻高模丧尸全生态</b><br/>普通/狂奔/断腿爬尸/防化尸/防暴盾特警/毒胖/喷酸尸/跳墙猎手/攻城锤/炸弹狂/翼魔/招魂母体</div>
+        <div>☠ <b>3 头摩天楼级巨型尸王</b><br/>32m 巨刀缝合屠夫(9,490面) · 38m 骨刺巨兽 · 44m 四臂末日尸神（比 12 层大楼还高！）</div>
       </div>
       <button id="btn-start" class="start-btn" disabled>加载资源中...</button>
     </div>

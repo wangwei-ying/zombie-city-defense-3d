@@ -1,15 +1,21 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
-const MODEL_KEYS = [
-  'zombie_walker', 'zombie_boomer', 'zombie_leaper', 'zombie_ram',
-  'zombie_bomber', 'zombie_flyer', 'zombie_boss',
-  'gore_gib', 'gib_head', 'gib_torso', 'gib_limb',
+export const ZOMBIE_TYPES = [
+  'walker', 'sprinter', 'crawler', 'hazmat', 'riot', 'boomer',
+  'spitter', 'leaper', 'ram', 'bomber', 'flyer', 'necro',
+];
+
+export const GIB_TYPES = ['gib_head', 'gib_torso', 'gib_limb', 'gore_gib'];
+
+const HERO_MODELS = [
+  'boss_butcher', 'boss_behemoth', 'boss_colossus',
   'tank_m1a2', 'fighter_jet', 'kaiju_mech',
   'wall_barricade', 'trap_launchpad',
   'trap_grinder_base', 'trap_grinder_drum',
   'turret_gatling_base', 'turret_gatling_head', 'tower_tesla',
-  'car_wreck', 'city_building', 'fuel_tank', 'bridge_tower', 'airport_tower', 'highway_overpass',
+  'car_wreck', 'city_building', 'fuel_tank', 'bridge_tower',
+  'airport_tower', 'highway_overpass', 'jumbo_wreck',
 ];
 
 const TEX_DEFS = [
@@ -41,6 +47,7 @@ const TEX_DEFS = [
 export class AssetLibrary {
   constructor() {
     this.models = {};
+    this.instGeos = {}; // Single merged BufferGeometry for InstancedMesh (12 zombies + 4 gibs)
     this.tex = {};
     this.mats = {};
     this.bloodMats = [];
@@ -50,10 +57,15 @@ export class AssetLibrary {
   async loadAll(onProgress) {
     const texLoader = new THREE.TextureLoader();
     const gltfLoader = new GLTFLoader();
-    const total = TEX_DEFS.length + MODEL_KEYS.length;
+    const instKeys = [
+      ...ZOMBIE_TYPES.map((t) => ['z_' + t, 'z_' + t]),
+      ...GIB_TYPES.map((g) => [g, g]),
+    ];
+    const total = TEX_DEFS.length + HERO_MODELS.length + instKeys.length;
     let done = 0;
     const step = () => { done++; if (onProgress) onProgress(done / total); };
 
+    // 1. Load 23 PBR/Decal textures
     await Promise.all(TEX_DEFS.map(([key, isSRGB, repeat]) => new Promise((resolve) => {
       texLoader.load(`./textures/${key}.png`, (t) => {
         t.colorSpace = isSRGB ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -68,14 +80,36 @@ export class AssetLibrary {
       }, undefined, () => { step(); resolve(); });
     })));
 
-    await Promise.all(MODEL_KEYS.map((key) => new Promise((resolve) => {
+    // 2. Load 20 hero / boss / vehicle / building models
+    await Promise.all(HERO_MODELS.map((key) => new Promise((resolve) => {
       gltfLoader.load(`./models/${key}.glb`, (gltf) => {
-        const root = gltf.scene;
-        this._enhanceGLTF(root);
-        this.models[key] = root;
+        this._enhanceGLTF(gltf.scene);
+        this.models[key] = gltf.scene;
         step();
         resolve();
       }, undefined, () => { step(); resolve(); });
+    })));
+
+    // 3. Load 16 single-mesh vertex-colored models for 2,400+ GPU InstancedMesh rendering!
+    await Promise.all(instKeys.map(([key, file]) => new Promise((resolve) => {
+      gltfLoader.load(`./models/${file}.glb`, (gltf) => {
+        let foundGeo = null;
+        gltf.scene.updateMatrixWorld(true);
+        gltf.scene.traverse((o) => {
+          if (o.isMesh && o.geometry && !foundGeo) {
+            const g = o.geometry.clone();
+            g.applyMatrix4(o.matrixWorld);
+            foundGeo = g;
+          }
+        });
+        this.instGeos[key] = foundGeo || new THREE.BoxGeometry(0.8, 1.8, 0.8);
+        step();
+        resolve();
+      }, undefined, () => {
+        this.instGeos[key] = new THREE.BoxGeometry(0.8, 1.8, 0.8);
+        step();
+        resolve();
+      });
     })));
 
     this._buildSharedMaterials();
@@ -89,17 +123,17 @@ export class AssetLibrary {
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
         if (!m || !m.isMeshStandardMaterial) continue;
-        m.envMapIntensity = 0.72; // Realistic grounded lighting, no shiny plastic!
+        m.envMapIntensity = 0.72;
         const name = m.name || '';
         if (name.startsWith('Flesh_')) {
-          const isWetBlood = name.includes('Blood') || name.includes('Gib') || name.includes('Gore') || name.includes('Stump');
+          const isWetBlood = name.includes('Blood') || name.includes('Gib') || name.includes('Gore');
           if (!isWetBlood && this.tex.flesh_albedo) m.map = this.tex.flesh_albedo;
           if (this.tex.flesh_normal) {
             m.normalMap = this.tex.flesh_normal;
-            m.normalScale = new THREE.Vector2(1.4, 1.4);
+            m.normalScale = new THREE.Vector2(1.45, 1.45);
           }
           if (!isWetBlood && this.tex.flesh_roughness) m.roughnessMap = this.tex.flesh_roughness;
-          if (isWetBlood) { m.roughness = 0.11; m.metalness = 0.08; m.envMapIntensity = 1.3; }
+          if (isWetBlood) { m.roughness = 0.11; m.metalness = 0.08; m.envMapIntensity = 1.25; }
         } else if (name.startsWith('Steel_')) {
           if (this.tex.steel_albedo) m.map = this.tex.steel_albedo;
           if (this.tex.steel_normal) {
@@ -107,7 +141,7 @@ export class AssetLibrary {
             m.normalScale = new THREE.Vector2(1.1, 1.1);
           }
           if (this.tex.steel_roughness) m.roughnessMap = this.tex.steel_roughness;
-          m.envMapIntensity = 0.95;
+          m.envMapIntensity = 0.92;
         } else if (name.startsWith('Concrete_')) {
           if (this.tex.concrete_albedo) m.map = this.tex.concrete_albedo;
           if (this.tex.concrete_normal) {
@@ -122,6 +156,28 @@ export class AssetLibrary {
   }
 
   _buildSharedMaterials() {
+    // Shared high-detail normal+roughness vertex-colored PBR material for 2,400+ instanced zombies!
+    this.mats.instancedZombie = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      normalMap: this.tex.flesh_normal,
+      normalScale: new THREE.Vector2(1.4, 1.4),
+      roughnessMap: this.tex.flesh_roughness,
+      roughness: 0.62,
+      metalness: 0.08,
+      envMapIntensity: 0.72,
+    });
+
+    this.mats.instancedGib = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      normalMap: this.tex.flesh_normal,
+      normalScale: new THREE.Vector2(1.5, 1.5),
+      roughness: 0.16,
+      metalness: 0.08,
+      envMapIntensity: 1.15,
+    });
+
     this.bloodMats = [1, 2, 3].map((idx) => new THREE.MeshStandardMaterial({
       map: this.tex[`decal_blood_${idx}_albedo`],
       normalMap: this.tex[`decal_blood_${idx}_normal`],
@@ -139,9 +195,9 @@ export class AssetLibrary {
       map: this.tex.decal_crater_albedo,
       normalMap: this.tex.decal_crater_normal,
       normalScale: new THREE.Vector2(2.0, 2.0),
-      emissive: new THREE.Color(0.85, 0.25, 0.05),
+      emissive: new THREE.Color(0.85, 0.24, 0.05),
       emissiveMap: this.tex.decal_crater_emission,
-      emissiveIntensity: 0.9,
+      emissiveIntensity: 0.85,
       roughness: 0.92,
       metalness: 0.04,
       transparent: true,
@@ -198,7 +254,6 @@ export class AssetLibrary {
       depthWrite: false,
     });
 
-    // Realistic moody overcast choppy ocean (no cartoon glow!)
     this.mats.ocean = new THREE.ShaderMaterial({
       uniforms: this.oceanUniforms,
       vertexShader: `
@@ -206,7 +261,7 @@ export class AssetLibrary {
         varying vec3 vWP;
         void main() {
           vec4 wp = modelMatrix * vec4(position, 1.0);
-          float w = sin(wp.x * 0.09 + uTime * 1.35) * 0.75 + cos(wp.z * 0.12 - uTime * 1.05) * 0.6;
+          float w = sin(wp.x * 0.08 + uTime * 1.35) * 0.8 + cos(wp.z * 0.11 - uTime * 1.05) * 0.65;
           wp.y += w;
           vWP = wp.xyz;
           gl_Position = projectionMatrix * viewMatrix * wp;
@@ -221,9 +276,9 @@ export class AssetLibrary {
           return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y);
         }
         void main() {
-          vec2 p = vWP.xz * 0.10;
-          float n1 = noise(p + vec2(uTime * 0.38, uTime * 0.28));
-          float n2 = noise(p * 2.4 - vec2(uTime * 0.55, -uTime * 0.36));
+          vec2 p = vWP.xz * 0.09;
+          float n1 = noise(p + vec2(uTime * 0.36, uTime * 0.26));
+          float n2 = noise(p * 2.4 - vec2(uTime * 0.52, -uTime * 0.34));
           vec3 N = normalize(vec3((n1 - 0.5) * 0.65 + (n2 - 0.5) * 0.35, 1.0, (n2 - 0.5) * 0.65));
           vec3 V = normalize(cameraPosition - vWP);
           vec3 L = normalize(vec3(-0.55, 0.58, 0.32));
@@ -231,14 +286,14 @@ export class AssetLibrary {
           float fres = pow(1.0 - max(dot(N, V), 0.0), 4.0);
           float sun = pow(max(dot(R, L), 0.0), 64.0);
           vec3 col = mix(vec3(0.05, 0.10, 0.13), vec3(0.28, 0.34, 0.38), fres);
-          col += vec3(0.85, 0.80, 0.72) * sun * 0.55 + vec3(0.68, 0.73, 0.76) * smoothstep(0.70, 0.92, n1 * 0.6 + n2 * 0.4) * 0.25;
+          col += vec3(0.85, 0.80, 0.72) * sun * 0.52 + vec3(0.68, 0.73, 0.76) * smoothstep(0.70, 0.92, n1 * 0.6 + n2 * 0.4) * 0.24;
           gl_FragColor = vec4(col, 1.0);
         }
       `,
     });
   }
 
-  makeRoadMaterial(isRunway) {
+  makeRoadMaterial(isRunway, repX = 48, repZ = 48) {
     const texA = this.tex.asphalt_albedo ? this.tex.asphalt_albedo.clone() : null;
     const texN = this.tex.asphalt_normal ? this.tex.asphalt_normal.clone() : null;
     const texR = this.tex.asphalt_roughness ? this.tex.asphalt_roughness.clone() : null;
@@ -246,11 +301,11 @@ export class AssetLibrary {
       if (!t) continue;
       t.wrapS = THREE.RepeatWrapping;
       t.wrapT = THREE.RepeatWrapping;
-      t.repeat.set(isRunway ? 26 : 22, 46);
+      t.repeat.set(repX, repZ);
       t.needsUpdate = true;
     }
     return new THREE.MeshStandardMaterial({
-      color: isRunway ? 0x767c80 : 0x585e64,
+      color: isRunway ? 0x767c80 : 0x565c62,
       map: texA,
       normalMap: texN,
       normalScale: new THREE.Vector2(1.5, 1.5),
