@@ -3,12 +3,13 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 const MODEL_KEYS = [
   'zombie_walker', 'zombie_boomer', 'zombie_leaper', 'zombie_ram',
-  'zombie_bomber', 'zombie_flyer', 'zombie_boss', 'gore_gib',
+  'zombie_bomber', 'zombie_flyer', 'zombie_boss',
+  'gore_gib', 'gib_head', 'gib_torso', 'gib_limb',
   'tank_m1a2', 'fighter_jet', 'kaiju_mech',
   'wall_barricade', 'trap_launchpad',
   'trap_grinder_base', 'trap_grinder_drum',
   'turret_gatling_base', 'turret_gatling_head', 'tower_tesla',
-  'car_wreck', 'city_building', 'fuel_tank', 'bridge_tower', 'airport_tower',
+  'car_wreck', 'city_building', 'fuel_tank', 'bridge_tower', 'airport_tower', 'highway_overpass',
 ];
 
 const TEX_DEFS = [
@@ -24,14 +25,17 @@ const TEX_DEFS = [
   ['flesh_albedo', true, true],
   ['flesh_normal', false, true],
   ['flesh_roughness', false, true],
-  ['decal_blood_albedo', true, false],
-  ['decal_blood_normal', false, false],
-  ['decal_blood_orm', false, false],
+  ['decal_blood_1_albedo', true, false],
+  ['decal_blood_1_normal', false, false],
+  ['decal_blood_2_albedo', true, false],
+  ['decal_blood_2_normal', false, false],
+  ['decal_blood_3_albedo', true, false],
+  ['decal_blood_3_normal', false, false],
   ['decal_crater_albedo', true, false],
   ['decal_crater_normal', false, false],
   ['decal_crater_emission', true, false],
   ['decal_acid_albedo', true, false],
-  ['decal_acid_emission', true, false],
+  ['smoke_puff', true, false],
 ];
 
 export class AssetLibrary {
@@ -39,6 +43,7 @@ export class AssetLibrary {
     this.models = {};
     this.tex = {};
     this.mats = {};
+    this.bloodMats = [];
     this.oceanUniforms = { uTime: { value: 0 } };
   }
 
@@ -49,7 +54,6 @@ export class AssetLibrary {
     let done = 0;
     const step = () => { done++; if (onProgress) onProgress(done / total); };
 
-    // 1. Load 20 PBR & Decal PNG textures
     await Promise.all(TEX_DEFS.map(([key, isSRGB, repeat]) => new Promise((resolve) => {
       texLoader.load(`./textures/${key}.png`, (t) => {
         t.colorSpace = isSRGB ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -64,7 +68,6 @@ export class AssetLibrary {
       }, undefined, () => { step(); resolve(); });
     })));
 
-    // 2. Load 23 Blender 4.0 PBR .glb models
     await Promise.all(MODEL_KEYS.map((key) => new Promise((resolve) => {
       gltfLoader.load(`./models/${key}.glb`, (gltf) => {
         const root = gltf.scene;
@@ -86,25 +89,30 @@ export class AssetLibrary {
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
         if (!m || !m.isMeshStandardMaterial) continue;
-        m.envMapIntensity = 1.2;
+        m.envMapIntensity = 0.72; // Realistic grounded lighting, no shiny plastic!
         const name = m.name || '';
         if (name.startsWith('Flesh_')) {
+          const isWetBlood = name.includes('Blood') || name.includes('Gib') || name.includes('Gore') || name.includes('Stump');
+          if (!isWetBlood && this.tex.flesh_albedo) m.map = this.tex.flesh_albedo;
           if (this.tex.flesh_normal) {
             m.normalMap = this.tex.flesh_normal;
-            m.normalScale = new THREE.Vector2(1.15, 1.15);
+            m.normalScale = new THREE.Vector2(1.4, 1.4);
           }
-          if (this.tex.flesh_roughness) m.roughnessMap = this.tex.flesh_roughness;
+          if (!isWetBlood && this.tex.flesh_roughness) m.roughnessMap = this.tex.flesh_roughness;
+          if (isWetBlood) { m.roughness = 0.11; m.metalness = 0.08; m.envMapIntensity = 1.3; }
         } else if (name.startsWith('Steel_')) {
+          if (this.tex.steel_albedo) m.map = this.tex.steel_albedo;
           if (this.tex.steel_normal) {
             m.normalMap = this.tex.steel_normal;
-            m.normalScale = new THREE.Vector2(0.85, 0.85);
+            m.normalScale = new THREE.Vector2(1.1, 1.1);
           }
           if (this.tex.steel_roughness) m.roughnessMap = this.tex.steel_roughness;
-          m.envMapIntensity = 1.45;
+          m.envMapIntensity = 0.95;
         } else if (name.startsWith('Concrete_')) {
+          if (this.tex.concrete_albedo) m.map = this.tex.concrete_albedo;
           if (this.tex.concrete_normal) {
             m.normalMap = this.tex.concrete_normal;
-            m.normalScale = new THREE.Vector2(1.1, 1.1);
+            m.normalScale = new THREE.Vector2(1.35, 1.35);
           }
           if (this.tex.concrete_roughness) m.roughnessMap = this.tex.concrete_roughness;
         }
@@ -114,28 +122,28 @@ export class AssetLibrary {
   }
 
   _buildSharedMaterials() {
-    this.mats.bloodDecal = new THREE.MeshStandardMaterial({
-      map: this.tex.decal_blood_albedo,
-      normalMap: this.tex.decal_blood_normal,
-      normalScale: new THREE.Vector2(1.4, 1.4),
-      roughness: 0.14,
-      metalness: 0.08,
+    this.bloodMats = [1, 2, 3].map((idx) => new THREE.MeshStandardMaterial({
+      map: this.tex[`decal_blood_${idx}_albedo`],
+      normalMap: this.tex[`decal_blood_${idx}_normal`],
+      normalScale: new THREE.Vector2(1.6, 1.6),
+      roughness: 0.10,
+      metalness: 0.06,
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
-      envMapIntensity: 1.6,
-    });
+      envMapIntensity: 1.25,
+    }));
 
     this.mats.craterDecal = new THREE.MeshStandardMaterial({
       map: this.tex.decal_crater_albedo,
       normalMap: this.tex.decal_crater_normal,
-      normalScale: new THREE.Vector2(1.8, 1.8),
-      emissive: new THREE.Color(1.0, 0.45, 0.12),
+      normalScale: new THREE.Vector2(2.0, 2.0),
+      emissive: new THREE.Color(0.85, 0.25, 0.05),
       emissiveMap: this.tex.decal_crater_emission,
-      emissiveIntensity: 2.2,
-      roughness: 0.88,
-      metalness: 0.05,
+      emissiveIntensity: 0.9,
+      roughness: 0.92,
+      metalness: 0.04,
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
@@ -144,10 +152,8 @@ export class AssetLibrary {
 
     this.mats.acidDecal = new THREE.MeshStandardMaterial({
       map: this.tex.decal_acid_albedo,
-      emissive: new THREE.Color(0.35, 1.0, 0.2),
-      emissiveMap: this.tex.decal_acid_emission,
-      emissiveIntensity: 2.0,
-      roughness: 0.18,
+      roughness: 0.20,
+      metalness: 0.05,
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
@@ -155,25 +161,44 @@ export class AssetLibrary {
     });
 
     this.mats.concrete = new THREE.MeshStandardMaterial({
-      color: 0x697480,
+      color: 0x7b8085,
       map: this.tex.concrete_albedo,
       normalMap: this.tex.concrete_normal,
+      normalScale: new THREE.Vector2(1.3, 1.3),
       roughnessMap: this.tex.concrete_roughness,
-      roughness: 0.86,
-      metalness: 0.1,
+      roughness: 0.90,
+      metalness: 0.05,
+      envMapIntensity: 0.55,
     });
 
     this.mats.steel = new THREE.MeshStandardMaterial({
-      color: 0x5c6a78,
+      color: 0x62686e,
       map: this.tex.steel_albedo,
       normalMap: this.tex.steel_normal,
+      normalScale: new THREE.Vector2(1.0, 1.0),
       roughnessMap: this.tex.steel_roughness,
-      roughness: 0.34,
-      metalness: 0.84,
-      envMapIntensity: 1.4,
+      roughness: 0.44,
+      metalness: 0.78,
+      envMapIntensity: 0.85,
     });
 
-    // Animated realistic sunset ocean shader for Bay Suspension Bridge
+    this.mats.smokeDark = new THREE.SpriteMaterial({
+      map: this.tex.smoke_puff,
+      color: 0x26282a,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+
+    this.mats.bloodMist = new THREE.SpriteMaterial({
+      map: this.tex.smoke_puff,
+      color: 0x6a060a,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+    });
+
+    // Realistic moody overcast choppy ocean (no cartoon glow!)
     this.mats.ocean = new THREE.ShaderMaterial({
       uniforms: this.oceanUniforms,
       vertexShader: `
@@ -181,7 +206,7 @@ export class AssetLibrary {
         varying vec3 vWP;
         void main() {
           vec4 wp = modelMatrix * vec4(position, 1.0);
-          float w = sin(wp.x * 0.11 + uTime * 1.4) * 0.55 + cos(wp.z * 0.15 - uTime * 1.1) * 0.45;
+          float w = sin(wp.x * 0.09 + uTime * 1.35) * 0.75 + cos(wp.z * 0.12 - uTime * 1.05) * 0.6;
           wp.y += w;
           vWP = wp.xyz;
           gl_Position = projectionMatrix * viewMatrix * wp;
@@ -196,17 +221,17 @@ export class AssetLibrary {
           return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y);
         }
         void main() {
-          vec2 p = vWP.xz * 0.14;
-          float n1 = noise(p + vec2(uTime * 0.4, uTime * 0.3));
-          float n2 = noise(p * 2.5 - vec2(uTime * 0.6, -uTime * 0.4));
-          vec3 N = normalize(vec3((n1 - 0.5) * 0.6 + (n2 - 0.5) * 0.3, 1.0, (n2 - 0.5) * 0.6));
+          vec2 p = vWP.xz * 0.10;
+          float n1 = noise(p + vec2(uTime * 0.38, uTime * 0.28));
+          float n2 = noise(p * 2.4 - vec2(uTime * 0.55, -uTime * 0.36));
+          vec3 N = normalize(vec3((n1 - 0.5) * 0.65 + (n2 - 0.5) * 0.35, 1.0, (n2 - 0.5) * 0.65));
           vec3 V = normalize(cameraPosition - vWP);
-          vec3 L = normalize(vec3(-0.52, 0.45, 0.36));
+          vec3 L = normalize(vec3(-0.55, 0.58, 0.32));
           vec3 R = reflect(-V, N);
           float fres = pow(1.0 - max(dot(N, V), 0.0), 4.0);
-          float sun = pow(max(dot(R, L), 0.0), 48.0);
-          vec3 col = mix(vec3(0.02, 0.07, 0.13), vec3(0.08, 0.22, 0.32), fres);
-          col += vec3(1.2, 0.72, 0.38) * sun * 1.2 + vec3(0.75, 0.85, 0.92) * smoothstep(0.68, 0.92, n1 * 0.6 + n2 * 0.4) * 0.28;
+          float sun = pow(max(dot(R, L), 0.0), 64.0);
+          vec3 col = mix(vec3(0.05, 0.10, 0.13), vec3(0.28, 0.34, 0.38), fres);
+          col += vec3(0.85, 0.80, 0.72) * sun * 0.55 + vec3(0.68, 0.73, 0.76) * smoothstep(0.70, 0.92, n1 * 0.6 + n2 * 0.4) * 0.25;
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -221,18 +246,18 @@ export class AssetLibrary {
       if (!t) continue;
       t.wrapS = THREE.RepeatWrapping;
       t.wrapT = THREE.RepeatWrapping;
-      t.repeat.set(isRunway ? 14 : 12, 24);
+      t.repeat.set(isRunway ? 26 : 22, 46);
       t.needsUpdate = true;
     }
     return new THREE.MeshStandardMaterial({
-      color: isRunway ? 0x626b74 : 0x3b424c,
+      color: isRunway ? 0x767c80 : 0x585e64,
       map: texA,
       normalMap: texN,
-      normalScale: new THREE.Vector2(1.3, 1.3),
+      normalScale: new THREE.Vector2(1.5, 1.5),
       roughnessMap: texR,
-      roughness: isRunway ? 0.68 : 0.42,
-      metalness: 0.14,
-      envMapIntensity: 1.35,
+      roughness: isRunway ? 0.78 : 0.62,
+      metalness: 0.08,
+      envMapIntensity: 0.7,
     });
   }
 
@@ -241,7 +266,7 @@ export class AssetLibrary {
     if (!src) {
       return new THREE.Mesh(
         new THREE.BoxGeometry(1, 1.8, 1),
-        new THREE.MeshStandardMaterial({ color: tintHex || 0x8899aa })
+        new THREE.MeshStandardMaterial({ color: tintHex || 0x778088 })
       );
     }
     const clone = src.clone(true);
