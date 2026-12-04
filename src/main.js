@@ -283,57 +283,207 @@ function igniteGrass(wx, wz, radius = 18) {
   }
 }
 
-// ==================== 4. GPU INSTANCED MESHES (3,500 ZOMBIES + 16,500 CORPSES + TREES + GRASS + FIRE!) ====================
+// ==================== 4. SPATIAL CHUNKED STREAMING (300,000+ PERMANENT CORPSES -> FRUSTUM-CULLED GPU VIEWPORT!) ====================
 const zInst = {};
 const flyGibInst = {};
 const permGibInst = {};
-const permGibCount = {};
-let corpseBodyInst = null, corpseBodyCount = 0;
+let corpseBodyInst = null;
 let bloodGlobInst = null;
 let pineInst = null, oakInst = null, grassInst = null, fireConeInst = null, rubbleInst = null;
-const PERM_GIB_CAP = 3000, PERM_BODY_CAP = 4500, BLOOD_GLOB_CAP = 2200;
+
+// Unlimited-feel 300,000+ permanent world storage in 16x16 (100m x 100m) spatial chunks (~19MB RAM max),
+// dynamically streamed into lightweight GPU viewport budgets ONLY for chunks inside the camera frustum!
+const STREAM_GRID = 16;
+const STREAM_CELL = WORLD_SPAN / STREAM_GRID;
+const MAX_WORLD_CORPSES = 300000;
+const VIS_BODY_BUDGET = 3600;     // Max fallen whole corpses rendered on GPU per frame (in camera view)
+const VIS_GIB_BUDGET = 1200;      // Max severed limbs per gib type (x4 = 4,800) rendered on GPU per frame
+const BLOOD_GLOB_CAP = 2200;
 const TREE_CAP = 420, GRASS_CAP = 2600, FIRE_VIS_CAP = 650, RUBBLE_CAP = 360;
+
 const dummy = new THREE.Object3D();
 const pileHeightMap = new Map();
+const camFrustum = new THREE.Frustum();
+const camProjView = new THREE.Matrix4();
+const tmpSphere = new THREE.Sphere(new THREE.Vector3(), 4.5);
+
+let corpseChunks = [];
+let streamDirty = false;
+let streamTimer = 0;
+let lastStreamCam = { x: 1e9, z: 1e9, yaw: 1e9, pitch: 1e9, dist: 1e9 };
+
+function resetCorpseChunks() {
+  corpseChunks = [];
+  for (let cz = 0; cz < STREAM_GRID; cz++) {
+    const z0 = cz * STREAM_CELL - WORLD_HALF;
+    for (let cx = 0; cx < STREAM_GRID; cx++) {
+      const x0 = cx * STREAM_CELL - WORLD_HALF;
+      const gibs = {};
+      for (const g of GIB_TYPES) gibs[g] = { data: null, count: 0, cap: 0 };
+      corpseChunks.push({
+        cx, cz, midX: x0 + STREAM_CELL * 0.5, midZ: z0 + STREAM_CELL * 0.5,
+        box: new THREE.Box3(new THREE.Vector3(x0, -25, z0), new THREE.Vector3(x0 + STREAM_CELL, 55, z0 + STREAM_CELL)),
+        total: 0,
+        body: { data: null, count: 0, cap: 0 },
+        gibs,
+      });
+    }
+  }
+  streamDirty = true;
+}
+
+function getStreamChunk(wx, wz) {
+  const cx = Math.max(0, Math.min(STREAM_GRID - 1, Math.floor((wx + WORLD_HALF) / STREAM_CELL)));
+  const cz = Math.max(0, Math.min(STREAM_GRID - 1, Math.floor((wz + WORLD_HALF) / STREAM_CELL)));
+  return corpseChunks[cz * STREAM_GRID + cx];
+}
+
+function pushBucketMat(bucket, matElements) {
+  if (bucket.count >= bucket.cap) {
+    const nextCap = bucket.cap === 0 ? 64 : bucket.cap * 2;
+    const next = new Float32Array(nextCap * 16);
+    if (bucket.data) next.set(bucket.data);
+    bucket.data = next;
+    bucket.cap = nextCap;
+  }
+  bucket.data.set(matElements, bucket.count * 16);
+  bucket.count++;
+}
 
 function getPileY(x, z) {
   const k = ((x / 3.0) | 0) + ',' + ((z / 3.0) | 0);
   const h = pileHeightMap.get(k) || 0;
-  pileHeightMap.set(k, Math.min(3.5, h + 0.12));
+  pileHeightMap.set(k, Math.min(4.8, h + 0.11));
   return getTerrainH(x, z) + h;
 }
 
 function addPermanentGib(type, x, z, rx, ry, rz, s) {
-  const im = permGibInst[type];
-  if (!im) return;
-  const slot = permGibCount[type] % PERM_GIB_CAP;
+  if (S.permCorpses >= MAX_WORLD_CORPSES) return;
+  const ch = getStreamChunk(x, z);
+  if (!ch || !ch.gibs[type]) return;
   dummy.position.set(x, getPileY(x, z) + 0.16, z);
   dummy.rotation.set(rx, ry, rz);
   dummy.scale.setScalar(s);
   dummy.updateMatrix();
-  im.setMatrixAt(slot, dummy.matrix);
-  permGibCount[type]++;
-  im.count = Math.min(PERM_GIB_CAP, permGibCount[type]);
-  im.instanceMatrix.needsUpdate = true;
+  pushBucketMat(ch.gibs[type], dummy.matrix.elements);
+  ch.total++;
   S.permCorpses++;
+  streamDirty = true;
 }
 
 function addPermanentCorpseBody(x, z, rotY) {
-  if (!corpseBodyInst) return;
-  const slot = corpseBodyCount % PERM_BODY_CAP;
+  if (S.permCorpses >= MAX_WORLD_CORPSES) return;
+  const ch = getStreamChunk(x, z);
+  if (!ch) return;
   const faceDown = Math.random() < 0.5;
   dummy.position.set(x, getPileY(x, z) + 0.24, z);
   dummy.rotation.set(faceDown ? Math.PI * 0.48 : -Math.PI * 0.48, rotY + (Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 0.35);
   dummy.scale.set(1.0, 0.88, 1.0);
   dummy.updateMatrix();
-  corpseBodyInst.setMatrixAt(slot, dummy.matrix);
-  corpseBodyCount++;
-  corpseBodyInst.count = Math.min(PERM_BODY_CAP, corpseBodyCount);
-  corpseBodyInst.instanceMatrix.needsUpdate = true;
+  pushBucketMat(ch.body, dummy.matrix.elements);
+  ch.total++;
   S.permCorpses++;
+  streamDirty = true;
+}
+
+function fillInstFromVisibleChunks(instMesh, budget, visChunks, getBucket) {
+  let totalAvail = 0;
+  for (let i = 0; i < visChunks.length; i++) totalAvail += getBucket(visChunks[i].ch).count;
+  if (totalAvail === 0) {
+    if (instMesh.count !== 0) { instMesh.count = 0; instMesh.instanceMatrix.needsUpdate = true; }
+    return 0;
+  }
+
+  const dst = instMesh.instanceMatrix.array;
+  let written = 0;
+
+  if (totalAvail <= budget) {
+    // FAST PATH: Bulk native Float32Array.set() memcpy — 100% of every corpse in view rendered in <0.1ms!
+    for (let i = 0; i < visChunks.length; i++) {
+      const b = getBucket(visChunks[i].ch);
+      if (b.count === 0) continue;
+      dst.set(b.data.subarray(0, b.count * 16), written * 16);
+      written += b.count;
+    }
+  } else {
+    // HIGH-ALTITUDE / DENSE BATTLEFIELD LOD STRIDE PATH:
+    // Closest chunks get full detail; farther chunks stride evenly so entire visible battlefield stays carpeted!
+    const nearLimit = Math.floor(budget * 0.45);
+    let idx = 0;
+    for (; idx < visChunks.length && idx < 3 && written < nearLimit; idx++) {
+      const b = getBucket(visChunks[idx].ch);
+      if (b.count === 0) continue;
+      const take = Math.min(b.count, nearLimit - written);
+      if (take === b.count) {
+        dst.set(b.data.subarray(0, b.count * 16), written * 16);
+        written += b.count;
+      } else {
+        const st = b.count / take;
+        for (let k = 0; k < take; k++) {
+          const srcOff = Math.floor(k * st) * 16;
+          dst.set(b.data.subarray(srcOff, srcOff + 16), written * 16);
+          written++;
+        }
+      }
+    }
+    let remAvail = 0;
+    for (let j = idx; j < visChunks.length; j++) remAvail += getBucket(visChunks[j].ch).count;
+    const remBudget = budget - written;
+    if (remAvail > 0 && remBudget > 0) {
+      const stride = Math.max(1, remAvail / remBudget);
+      let acc = 0;
+      for (let j = idx; j < visChunks.length && written < budget; j++) {
+        const b = getBucket(visChunks[j].ch);
+        if (b.count === 0) continue;
+        while (acc < b.count && written < budget) {
+          const srcOff = Math.floor(acc) * 16;
+          dst.set(b.data.subarray(srcOff, srcOff + 16), written * 16);
+          written++;
+          acc += stride;
+        }
+        acc -= b.count;
+      }
+    }
+  }
+
+  instMesh.count = written;
+  instMesh.instanceMatrix.needsUpdate = true;
+  return written;
+}
+
+function streamCorpsesInView() {
+  if (!corpseBodyInst || corpseChunks.length === 0) return;
+  const viewRange = Math.max(290, S.camDist * 2.5 + 150);
+  const viewRangeSq = viewRange * viewRange;
+  const visChunks = [];
+
+  for (let i = 0; i < corpseChunks.length; i++) {
+    const ch = corpseChunks[i];
+    if (ch.total === 0) continue;
+    const dx = ch.midX - S.camTx, dz = ch.midZ - S.camTz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq > viewRangeSq) continue;
+    if (!camFrustum.intersectsBox(ch.box)) continue;
+    visChunks.push({ ch, dSq });
+  }
+  visChunks.sort((a, b) => a.dSq - b.dSq);
+
+  let rendered = fillInstFromVisibleChunks(corpseBodyInst, VIS_BODY_BUDGET, visChunks, (c) => c.body);
+  for (const g of GIB_TYPES) {
+    rendered += fillInstFromVisibleChunks(permGibInst[g], VIS_GIB_BUDGET, visChunks, (c) => c.gibs[g]);
+  }
+  S.renderedCorpses = rendered;
+  streamDirty = false;
+}
+
+function updateCameraFrustum() {
+  camera.updateMatrixWorld();
+  camProjView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  camFrustum.setFromProjectionMatrix(camProjView);
 }
 
 function initInstancedMeshes() {
+  resetCorpseChunks();
   for (const t of ZOMBIE_TYPES) {
     const im = new THREE.InstancedMesh(assets.instGeos['z_' + t], assets.mats.instancedZombie, Z_CAP[t]);
     im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false; im.count = 0;
@@ -344,14 +494,14 @@ function initInstancedMeshes() {
     const fly = new THREE.InstancedMesh(assets.instGeos[g], assets.mats.instancedGib, 360);
     fly.frustumCulled = false; fly.count = 0; instGroup.add(fly); flyGibInst[g] = fly;
 
-    const perm = new THREE.InstancedMesh(assets.instGeos[g], assets.mats.instancedGib, PERM_GIB_CAP);
+    const perm = new THREE.InstancedMesh(assets.instGeos[g], assets.mats.instancedGib, VIS_GIB_BUDGET);
     perm.receiveShadow = true; perm.frustumCulled = false; perm.count = 0; instGroup.add(perm);
-    permGibInst[g] = perm; permGibCount[g] = 0;
+    permGibInst[g] = perm;
   }
 
   const corpseMat = assets.mats.instancedZombie.clone();
   corpseMat.color = new THREE.Color(0x6e282c); corpseMat.roughness = 0.24;
-  corpseBodyInst = new THREE.InstancedMesh(assets.instGeos.z_walker, corpseMat, PERM_BODY_CAP);
+  corpseBodyInst = new THREE.InstancedMesh(assets.instGeos.z_walker, corpseMat, VIS_BODY_BUDGET);
   corpseBodyInst.receiveShadow = true; corpseBodyInst.frustumCulled = false; corpseBodyInst.count = 0;
   instGroup.add(corpseBodyInst);
 
@@ -398,7 +548,7 @@ function initInstancedMeshes() {
 const S = {
   running: false, paused: false, finished: false, timeLeft: MATCH_SECONDS, elapsed: 0, simSpeed: 1,
   kills: 0, funds: 150, draftCost: 350, level: 1, xp: 0, xpNext: 120,
-  bloodLiters: 0, permCorpses: 0, destroyedBlds: 0, destroyedTrees: 0,
+  bloodLiters: 0, permCorpses: 0, renderedCorpses: 0, destroyedBlds: 0, destroyedTrees: 0,
   combo: 0, comboT: 0, nukeFlash: 0, bloodVig: 0, flashLife: 0,
   camTx: 0, camTz: 0, camYaw: 0.55, camPitch: 0.68, camDist: 165, camShake: 0,
   followIdx: -1, rightDrag: false, lastM: { x: 0, y: 0 }, keys: new Set(),
@@ -504,9 +654,11 @@ function generateRandomWorld(seed) {
   S.shells = []; S.missiles = []; S.rains = []; S.nukes = []; S.mushrooms = []; S.fireballs = []; S.rings = [];
   S.bolts = []; S.smokePuffs = []; S.bloodGlobs = []; S.bloodPops = []; S.gibs = []; S.rubble = [];
   activeFireCells = []; pileHeightMap.clear();
+  resetCorpseChunks();
+  S.permCorpses = 0; S.renderedCorpses = 0;
   for (const t of ZOMBIE_TYPES) zInst[t].count = 0;
-  for (const g of GIB_TYPES) { flyGibInst[g].count = 0; permGibInst[g].count = 0; permGibCount[g] = 0; }
-  corpseBodyInst.count = 0; corpseBodyCount = 0;
+  for (const g of GIB_TYPES) { flyGibInst[g].count = 0; permGibInst[g].count = 0; }
+  corpseBodyInst.count = 0;
   bloodGlobInst.count = 0; fireConeInst.count = 0; rubbleInst.count = 0;
 
   // 1. Build 1,600m x 1,600m Deformable 3D Terrain Mesh
@@ -637,8 +789,8 @@ function generateRandomWorld(seed) {
   terrainMesh.receiveShadow = true;
   worldGroup.add(terrainMesh);
 
-  // 5. PACK THE ENTIRE 1,600m WORLD WITH 3,100+ DENSE ZOMBIES + 6 COLOSSAL 32m-44m BOSSES!
-  populateHorde(3100, true);
+  // 5. PACK THE ENTIRE 1,600m WORLD WITH 4,000+ DENSE ZOMBIES + 6 COLOSSAL 32m-44m BOSSES!
+  populateHorde(4000, true);
   for (let b = 0; b < 6; b++) {
     const spec = BOSS_CATALOG[b % BOSS_CATALOG.length];
     const [tcx, tcz] = townCenters[b % townCenters.length];
@@ -648,8 +800,8 @@ function generateRandomWorld(seed) {
   }
   S.followIdx = -1;
   S.camTx = 0; S.camTz = 0;
-  syncNatureInstanced();
-  // Immediately render all 3,100+ spawned zombies so the start screen backdrop is packed with hordes!
+  syncNatureInstanced(false);
+  // Immediately render spawned zombies so the start screen backdrop is packed with hordes!
   const initCounts = {};
   for (const t of ZOMBIE_TYPES) initCounts[t] = 0;
   for (const zb of S.zombies) {
@@ -682,7 +834,7 @@ function populateHorde(count, everywhere = true) {
   for (const [type, w] of weights) {
     const n = Math.floor(count * w);
     for (let i = 0; i < n; i++) {
-      if (S.zombies.length >= 3400) return;
+      if (S.zombies.length >= 4200) return;
       const cl = clusters[i % clusters.length];
       const zx = Math.max(-WORLD_HALF + 20, Math.min(WORLD_HALF - 20, cl[0] + (Math.random() - 0.5) * 140));
       const zz = Math.max(-WORLD_HALF + 20, Math.min(WORLD_HALF - 20, cl[1] + (Math.random() - 0.5) * 140));
@@ -1104,9 +1256,15 @@ window.addEventListener('resize', () => {
 });
 
 // ==================== 11. NATURE / FIRE / ARMY SIMULATION TICK ====================
-function syncNatureInstanced() {
+function syncNatureInstanced(useFrustum = true) {
   let pc = 0, oc = 0;
+  const grassMaxSq = Math.pow(Math.max(320, S.camDist * 2.1), 2);
   for (const tr of S.trees) {
+    if (useFrustum) {
+      tmpSphere.center.set(tr.x, tr.y + 6, tr.z);
+      tmpSphere.radius = 12;
+      if (!camFrustum.intersectsSphere(tmpSphere)) continue;
+    }
     const im = tr.type === 'pine' ? pineInst : oakInst;
     const idx = tr.type === 'pine' ? pc : oc;
     if (idx >= TREE_CAP) continue;
@@ -1124,6 +1282,13 @@ function syncNatureInstanced() {
   let gc = 0;
   for (const g of S.grassTufts) {
     if (!g.alive || gc >= GRASS_CAP) continue;
+    if (useFrustum) {
+      const dx = g.x - S.camTx, dz = g.z - S.camTz;
+      if (dx * dx + dz * dz > grassMaxSq) continue;
+      tmpSphere.center.set(g.x, g.y + 1, g.z);
+      tmpSphere.radius = 5;
+      if (!camFrustum.intersectsSphere(tmpSphere)) continue;
+    }
     dummy.position.set(g.x, g.y, g.z);
     dummy.rotation.set(0, g.rotY, 0);
     dummy.scale.setScalar(g.s);
@@ -1173,8 +1338,28 @@ function tick(now) {
     S.camTz + Math.cos(S.camYaw) * Math.cos(S.camPitch) * S.camDist + (Math.random() - 0.5) * sh
   );
   camera.lookAt(S.camTx, camBaseY, S.camTz);
+  updateCameraFrustum();
   sun.position.set(S.camTx - 160, camBaseY + 220, S.camTz + 120);
   sun.target.position.set(S.camTx, camBaseY, S.camTz);
+
+  // Dynamic Frustum-Culled Streaming: stream ONLY corpses, trees & grass inside camera viewport!
+  const camMoved =
+    Math.abs(S.camTx - lastStreamCam.x) > 3.0 ||
+    Math.abs(S.camTz - lastStreamCam.z) > 3.0 ||
+    Math.abs(S.camYaw - lastStreamCam.yaw) > 0.035 ||
+    Math.abs(S.camPitch - lastStreamCam.pitch) > 0.035 ||
+    Math.abs(S.camDist - lastStreamCam.dist) > 6.0;
+  streamTimer -= rawDt;
+  if (camMoved) {
+    lastStreamCam = { x: S.camTx, z: S.camTz, yaw: S.camYaw, pitch: S.camPitch, dist: S.camDist };
+    streamCorpsesInView();
+    syncNatureInstanced(true);
+    natureDirty = false;
+    streamTimer = 0.05;
+  } else if (streamDirty && streamTimer <= 0) {
+    streamCorpsesInView();
+    streamTimer = 0.065;
+  }
 
   if (S.running && !S.paused && !S.finished) {
     const dt = rawDt * S.simSpeed;
@@ -1189,8 +1374,8 @@ function tick(now) {
 
     rebuildGrid();
 
-    // Replenish outer sectors so 1,600m world ALWAYS stays packed with 2,500+ zombies!
-    if (S.zombies.length < 2300) populateHorde(500, false);
+    // Replenish outer sectors so 1,600m world ALWAYS stays packed with 3,000-4,200+ zombies!
+    if (S.zombies.length < 3000) populateHorde(700, false);
 
     // Autonomous Orbital Nuclear Satellites
     if (S.upg.nukeSats > 0) {
@@ -1483,13 +1668,17 @@ function tick(now) {
 
       const idx = typeCounts[zb.type];
       if (idx < Z_CAP[zb.type]) {
-        const bob = zb.type === 'flyer' || zb.type === 'crawler' ? 0 : Math.abs(Math.sin(S.elapsed * 11 + zb.ph)) * 0.22;
-        dummy.position.set(zb.x, zb.y + bob, zb.z);
-        dummy.rotation.set(0, zb.rotY, 0);
-        dummy.scale.setScalar(1);
-        dummy.updateMatrix();
-        zInst[zb.type].setMatrixAt(idx, dummy.matrix);
-        typeCounts[zb.type] = idx + 1;
+        tmpSphere.center.set(zb.x, zb.y + 1.0, zb.z);
+        tmpSphere.radius = 4.2;
+        if (camFrustum.intersectsSphere(tmpSphere)) {
+          const bob = zb.type === 'flyer' || zb.type === 'crawler' ? 0 : Math.abs(Math.sin(S.elapsed * 11 + zb.ph)) * 0.22;
+          dummy.position.set(zb.x, zb.y + bob, zb.z);
+          dummy.rotation.set(0, zb.rotY, 0);
+          dummy.scale.setScalar(1);
+          dummy.updateMatrix();
+          zInst[zb.type].setMatrixAt(idx, dummy.matrix);
+          typeCounts[zb.type] = idx + 1;
+        }
       }
     }
     for (const t of ZOMBIE_TYPES) { zInst[t].count = typeCounts[t]; zInst[t].instanceMatrix.needsUpdate = true; }
@@ -1613,7 +1802,7 @@ function tick(now) {
     $('funds-val').textContent = '$' + Math.floor(S.funds).toLocaleString();
     $('swarm-val').textContent = String(S.zombies.length + S.bosses.length);
     $('dest-val').textContent = `${S.destroyedBlds}楼 · ${S.destroyedTrees}树`;
-    $('gore-val').textContent = `${Math.floor(S.bloodLiters).toLocaleString()}L · ${S.permCorpses.toLocaleString()}`;
+    $('gore-val').textContent = `${S.permCorpses.toLocaleString()}存 (${S.renderedCorpses.toLocaleString()}屏显)`;
     $('perf-val').textContent = String(fps);
     $('lv-label').textContent = `军团等级 LV.${S.level}`;
     $('xp-text').textContent = `再屠杀 ${Math.max(0, S.xpNext - S.xp)} 只触发【肉鸽三选一进化】`;
@@ -1633,6 +1822,6 @@ assets.loadAll((pct) => {
   initInstancedMeshes();
   generateRandomWorld(mapSeed);
   renderStarterCards();
-  $('load-status').textContent = '✅ 1,600m×1,600m 随机开放世界（3,100+ 丧尸 + 6 座城镇 + 560 森林 + 可燃草海）已生成！';
+  $('load-status').textContent = '✅ 1,600m×1,600m 随机世界已就绪（4,000+ 活尸 · 30 万永久尸山视锥流式动态渲染）！';
   requestAnimationFrame(tick);
 });
