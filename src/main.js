@@ -247,26 +247,37 @@ function paintSurface(wx, wz, worldRadius, kind = 'blood', splashes = 3) {
   const v = (wz + WORLD_HALF) / WORLD_SPAN;
   if (u < 0 || u > 1 || v < 0 || v > 1) return;
   const cx = u * SURF_TEX, cy = v * SURF_TEX;
-  const pxR = Math.max(3, (worldRadius / WORLD_SPAN) * SURF_TEX);
+  const pxR = Math.max(4, (worldRadius / WORLD_SPAN) * SURF_TEX);
 
   if (kind === 'blood') {
-    const grad = surfCtx.createRadialGradient(cx, cy, pxR * 0.1, cx, cy, pxR);
-    grad.addColorStop(0.0, 'rgba(72, 2, 5, 0.94)');
-    grad.addColorStop(0.55, 'rgba(132, 6, 10, 0.84)');
-    grad.addColorStop(0.88, 'rgba(155, 10, 14, 0.45)');
-    grad.addColorStop(1.0, 'rgba(110, 4, 8, 0.0)');
-    surfCtx.fillStyle = grad;
-    surfCtx.beginPath(); surfCtx.arc(cx, cy, pxR, 0, Math.PI * 2); surfCtx.fill();
-    for (let i = 0; i < splashes; i++) {
-      const a = Math.random() * Math.PI * 2, d = pxR * (0.35 + Math.random() * 0.95), r = pxR * (0.15 + Math.random() * 0.35);
-      surfCtx.fillStyle = i % 2 === 0 ? 'rgba(105, 4, 8, 0.82)' : 'rgba(148, 8, 12, 0.70)';
-      surfCtx.beginPath(); surfCtx.ellipse(cx + Math.cos(a) * d, cy + Math.sin(a) * d, r * 1.4, r * 0.72, a, 0, Math.PI * 2); surfCtx.fill();
+    if (assets.bloodStampImgs.length > 0) {
+      const img = assets.bloodStampImgs[(Math.random() * assets.bloodStampImgs.length) | 0];
+      const sz = pxR * 2.55;
+      surfCtx.save();
+      surfCtx.translate(cx, cy);
+      surfCtx.rotate(Math.random() * Math.PI * 2);
+      surfCtx.globalAlpha = 0.88;
+      surfCtx.drawImage(img, -sz * 0.5, -sz * 0.5, sz, sz);
+      surfCtx.restore();
+      // Add extra fine arterial spatter streaks outward
+      for (let i = 0; i < Math.min(3, splashes); i++) {
+        const a = Math.random() * Math.PI * 2, d = pxR * (0.4 + Math.random() * 1.15), r = pxR * (0.10 + Math.random() * 0.24);
+        surfCtx.fillStyle = i % 2 === 0 ? 'rgba(84, 3, 7, 0.84)' : 'rgba(138, 7, 11, 0.72)';
+        surfCtx.beginPath(); surfCtx.ellipse(cx + Math.cos(a) * d, cy + Math.sin(a) * d, r * 1.9, r * 0.55, a, 0, Math.PI * 2); surfCtx.fill();
+      }
+    } else {
+      const grad = surfCtx.createRadialGradient(cx, cy, pxR * 0.1, cx, cy, pxR);
+      grad.addColorStop(0.0, 'rgba(72, 2, 5, 0.94)');
+      grad.addColorStop(0.65, 'rgba(132, 6, 10, 0.80)');
+      grad.addColorStop(1.0, 'rgba(110, 4, 8, 0.0)');
+      surfCtx.fillStyle = grad;
+      surfCtx.beginPath(); surfCtx.arc(cx, cy, pxR, 0, Math.PI * 2); surfCtx.fill();
     }
   } else {
     const grad = surfCtx.createRadialGradient(cx, cy, pxR * 0.15, cx, cy, pxR);
-    grad.addColorStop(0.0, 'rgba(20, 18, 17, 0.92)');
-    grad.addColorStop(0.65, 'rgba(34, 30, 26, 0.72)');
-    grad.addColorStop(1.0, 'rgba(34, 30, 26, 0.0)');
+    grad.addColorStop(0.0, 'rgba(18, 16, 15, 0.92)');
+    grad.addColorStop(0.65, 'rgba(32, 28, 24, 0.72)');
+    grad.addColorStop(1.0, 'rgba(32, 28, 24, 0.0)');
     surfCtx.fillStyle = grad;
     surfCtx.beginPath(); surfCtx.arc(cx, cy, pxR, 0, Math.PI * 2); surfCtx.fill();
   }
@@ -394,11 +405,21 @@ function queryZombies(wx, wz, rad, cb) {
   }
 }
 
-// SMART SECTOR-SWEEP HEATMAP AI: finds exact highest density/distance horde cell, dispersing units!
+// SMART SECTOR-SWEEP HEATMAP AI: role-specialized targeting + anti-clumping + cluster-center aiming!
 const claimedHeatCells = new Set();
 function findBestHordeCell(fromX, fromZ, unitType, preferLocal = true) {
   let bestScore = -1, bestCell = -1, bestX = 0, bestZ = 0;
-  const distPenalty = preferLocal ? 0.015 : 0.0018;
+  const distPenalty = preferLocal ? 0.018 : 0.0014;
+
+  // 22m Kaiju Mechs actively prioritize roaming 32m-44m Colossal Bosses within 420m!
+  if (unitType === 'kaiju') {
+    let bestBoss = null, bestBD = 420;
+    for (const b of S.bosses) {
+      const d = Math.hypot(b.x - fromX, b.z - fromZ);
+      if (d < bestBD) { bestBD = d; bestBoss = b; }
+    }
+    if (bestBoss) return { x: bestBoss.x, z: bestBoss.z, cell: -1 };
+  }
 
   for (let cz = 0; cz < DENS_GRID; cz++) {
     const wz = (cz + 0.5) * DENS_CELL - WORLD_HALF;
@@ -406,32 +427,74 @@ function findBestHordeCell(fromX, fromZ, unitType, preferLocal = true) {
     for (let cx = 0; cx < DENS_GRID; cx++) {
       const cIdx = row + cx;
       const cnt = cellDensity[cIdx];
-      if (cnt <= 0) continue;
+      if (cnt < 2) continue;
       const wx = (cx + 0.5) * DENS_CELL - WORLD_HALF;
       const d = Math.hypot(wx - fromX, wz - fromZ);
-      // Penalize cells already claimed by another unit so squads spread out across separate megahordes!
-      const claimMul = claimedHeatCells.has(cIdx) ? 0.38 : 1.0;
-      const sc = (cnt * claimMul) / (1.0 + d * distPenalty);
-      if (sc > bestScore) {
-        bestScore = sc; bestCell = cIdx; bestX = wx; bestZ = wz;
-      }
+      const claimMul = claimedHeatCells.has(cIdx) ? 0.30 : 1.0;
+      // Add 3x3 neighborhood bonus so units march into true megahordes, not isolated strays!
+      let neigh = cnt;
+      if (cx > 0) neigh += cellDensity[cIdx - 1] * 0.35;
+      if (cx < DENS_GRID - 1) neigh += cellDensity[cIdx + 1] * 0.35;
+      if (cz > 0) neigh += cellDensity[cIdx - DENS_GRID] * 0.35;
+      if (cz < DENS_GRID - 1) neigh += cellDensity[cIdx + DENS_GRID] * 0.35;
+      const sc = (neigh * claimMul) / (1.0 + d * distPenalty);
+      if (sc > bestScore) { bestScore = sc; bestCell = cIdx; bestX = wx; bestZ = wz; }
     }
   }
 
-  // Also consider nearby Colossal Bosses as high-value targets
   for (const b of S.bosses) {
     const d = Math.hypot(b.x - fromX, b.z - fromZ);
-    const sc = 95 / (1.0 + d * distPenalty);
+    const sc = 115 / (1.0 + d * distPenalty);
     if (sc > bestScore) { bestScore = sc; bestCell = -1; bestX = b.x; bestZ = b.z; }
   }
 
   if (bestCell >= 0) {
     claimedHeatCells.add(bestCell);
-    // Aim directly at an actual living zombie inside that hot cell for pinpoint impact!
-    const zi = cellHead[bestCell];
-    if (zi !== -1 && !zDead[zi]) { bestX = zX[zi]; bestZ = zZ[zi]; }
+    // Compute exact centroid of up to 10 living zombies in that cell for dead-center slaughter!
+    let sx = 0, sz = 0, scnt = 0, zi = cellHead[bestCell];
+    while (zi !== -1 && scnt < 10) {
+      if (!zDead[zi]) { sx += zX[zi]; sz += zZ[zi]; scnt++; }
+      zi = zNext[zi];
+    }
+    if (scnt > 0) { bestX = sx / scnt; bestZ = sz / scnt; }
   }
   return { x: bestX, z: bestZ, cell: bestCell };
+}
+
+function findBestAimClusterInRange(wx, wz, range) {
+  // Finds the DENSEST zombie cluster center inside weapon range (never wastes 120mm shells on 1 stray!)
+  const minX = Math.max(0, Math.floor(((wx - range) + WORLD_HALF) / DENS_CELL));
+  const maxX = Math.min(DENS_GRID - 1, Math.floor(((wx + range) + WORLD_HALF) / DENS_CELL));
+  const minZ = Math.max(0, Math.floor(((wz - range) + WORLD_HALF) / DENS_CELL));
+  const maxZ = Math.min(DENS_GRID - 1, Math.floor(((wz + range) + WORLD_HALF) / DENS_CELL));
+  let bestCell = -1, bestScore = 0;
+  for (let cz = minZ; cz <= maxZ; cz++) {
+    const row = cz * DENS_GRID;
+    const cellZ = (cz + 0.5) * DENS_CELL - WORLD_HALF;
+    for (let cx = minX; cx <= maxX; cx++) {
+      const cIdx = row + cx;
+      const cnt = cellDensity[cIdx];
+      if (cnt <= 0) continue;
+      const cellX = (cx + 0.5) * DENS_CELL - WORLD_HALF;
+      const d = Math.hypot(cellX - wx, cellZ - wz);
+      if (d > range + 28) continue;
+      const sc = cnt / (1.0 + d * 0.008);
+      if (sc > bestScore) { bestScore = sc; bestCell = cIdx; }
+    }
+  }
+  if (bestCell >= 0) {
+    let sx = 0, sz = 0, n = 0, zi = cellHead[bestCell];
+    while (zi !== -1 && n < 8) {
+      if (!zDead[zi] && Math.hypot(zX[zi] - wx, zZ[zi] - wz) <= range) { sx += zX[zi]; sz += zZ[zi]; n++; }
+      zi = zNext[zi];
+    }
+    if (n > 0) return { x: sx / n, z: sz / n };
+  }
+  // Check bosses in range too!
+  for (const b of S.bosses) {
+    if (Math.hypot(b.x - wx, b.z - wz) <= range + b.r) return { x: b.x, z: b.z };
+  }
+  return null;
 }
 
 function findNearestZombieInRange(wx, wz, range) {
@@ -450,7 +513,8 @@ const flyGibInst = {};
 const permGibInst = {};
 let corpseBodyInst = null;
 let bloodGlobInst = null;
-let pineInst = null, oakInst = null, grassInst = null, fireConeInst = null, rubbleInst = null;
+let pineTrunkInst = null, pineLeafInst = null, oakTrunkInst = null, oakLeafInst = null;
+let grassInst = null, fireConeInst = null, rubbleInst = null;
 
 const STREAM_GRID = 16;
 const STREAM_CELL = WORLD_SPAN / STREAM_GRID;
@@ -635,6 +699,26 @@ function updateFrustumFor(cam, outFrustum) {
   outFrustum.setFromProjectionMatrix(camProjView);
 }
 
+function buildCrossCardsGeo(width, height, planes = 3, yOffset = 0) {
+  const pos = [], nrm = [], uvs = [], idx = [];
+  for (let p = 0; p < planes; p++) {
+    const a = (p / planes) * Math.PI;
+    const ca = Math.cos(a) * width * 0.5, sa = Math.sin(a) * width * 0.5;
+    const nx = -Math.sin(a), nz = Math.cos(a);
+    const base = p * 4;
+    pos.push(-ca, yOffset, -sa,  ca, yOffset, sa,  ca, yOffset + height, sa,  -ca, yOffset + height, -sa);
+    nrm.push(nx, 0, nz,  nx, 0, nz,  nx, 0, nz,  nx, 0, nz);
+    uvs.push(0, 0,  1, 0,  1, 1,  0, 1);
+    idx.push(base, base + 1, base + 2,  base, base + 2, base + 3);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(idx);
+  return geo;
+}
+
 function initInstancedMeshes() {
   resetCorpseChunks();
   for (const t of ZOMBIE_TYPES) {
@@ -656,32 +740,36 @@ function initInstancedMeshes() {
   corpseBodyInst.receiveShadow = true; corpseBodyInst.frustumCulled = false; corpseBodyInst.count = 0;
   instGroup.add(corpseBodyInst);
 
-  bloodGlobInst = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.28, 7, 5),
-    new THREE.MeshStandardMaterial({ color: 0x8c0408, roughness: 0.06, metalness: 0.12, envMapIntensity: 1.6 }),
-    BLOOD_GLOB_CAP
-  );
+  // V7 Textured Directional Arterial Blood Splash Streaks (ZERO Red Marbles!)
+  const streakGeo = buildCrossCardsGeo(0.75, 1.45, 2, -0.72);
+  streakGeo.rotateX(Math.PI * 0.5);
+  bloodGlobInst = new THREE.InstancedMesh(streakGeo, assets.mats.bloodStreak, BLOOD_GLOB_CAP);
   bloodGlobInst.frustumCulled = false; bloodGlobInst.count = 0; instGroup.add(bloodGlobInst);
 
-  pineInst = new THREE.InstancedMesh(assets.instGeos.tree_pine, assets.mats.treePine, TREE_CAP);
-  pineInst.castShadow = true; pineInst.receiveShadow = true; pineInst.frustumCulled = false; pineInst.count = 0;
-  instGroup.add(pineInst);
+  // V7 AAA Organic Furrowed-Bark + Alpha-Cutout Foliage Trees (ZERO Cones/Lumps!)
+  pineTrunkInst = new THREE.InstancedMesh(assets.instGeos.tree_pine_trunk, assets.mats.treeBark, TREE_CAP);
+  pineTrunkInst.castShadow = true; pineTrunkInst.receiveShadow = true; pineTrunkInst.frustumCulled = false; pineTrunkInst.count = 0;
+  instGroup.add(pineTrunkInst);
 
-  oakInst = new THREE.InstancedMesh(assets.instGeos.tree_oak, assets.mats.treeOak, TREE_CAP);
-  oakInst.castShadow = true; oakInst.receiveShadow = true; oakInst.frustumCulled = false; oakInst.count = 0;
-  instGroup.add(oakInst);
+  pineLeafInst = new THREE.InstancedMesh(assets.instGeos.tree_pine_leaves, assets.mats.pineLeaves, TREE_CAP);
+  pineLeafInst.castShadow = true; pineLeafInst.receiveShadow = true; pineLeafInst.frustumCulled = false; pineLeafInst.count = 0;
+  instGroup.add(pineLeafInst);
+
+  oakTrunkInst = new THREE.InstancedMesh(assets.instGeos.tree_oak_trunk, assets.mats.treeBark, TREE_CAP);
+  oakTrunkInst.castShadow = true; oakTrunkInst.receiveShadow = true; oakTrunkInst.frustumCulled = false; oakTrunkInst.count = 0;
+  instGroup.add(oakTrunkInst);
+
+  oakLeafInst = new THREE.InstancedMesh(assets.instGeos.tree_oak_leaves, assets.mats.oakLeaves, TREE_CAP);
+  oakLeafInst.castShadow = true; oakLeafInst.receiveShadow = true; oakLeafInst.frustumCulled = false; oakLeafInst.count = 0;
+  instGroup.add(oakLeafInst);
 
   grassInst = new THREE.InstancedMesh(assets.instGeos.grass_tuft, assets.mats.instancedNature, GRASS_CAP);
   grassInst.receiveShadow = true; grassInst.frustumCulled = false; grassInst.count = 0;
   instGroup.add(grassInst);
 
-  const fGeo = new THREE.ConeGeometry(2.6, 8.5, 6);
-  fGeo.translate(0, 4.25, 0);
-  fireConeInst = new THREE.InstancedMesh(
-    fGeo,
-    new THREE.MeshBasicMaterial({ color: 0xff5a12, transparent: true, opacity: 0.85, depthWrite: false }),
-    FIRE_VIS_CAP
-  );
+  // V7 Volumetric Animated GLSL 3-Plane Crossed Flame Sheets (ZERO Orange Cones!)
+  const fGeo = buildCrossCardsGeo(8.8, 11.2, 3, 0);
+  fireConeInst = new THREE.InstancedMesh(fGeo, assets.mats.volumetricFire, FIRE_VIS_CAP);
   fireConeInst.frustumCulled = false; fireConeInst.count = 0; instGroup.add(fireConeInst);
 
   rubbleInst = new THREE.InstancedMesh(
@@ -702,7 +790,8 @@ const S = {
   bloodLiters: 0, permCorpses: 0, renderedCorpses: 0, renderedZombies: 0, destroyedBlds: 0, destroyedTrees: 0,
   combo: 0, comboT: 0, nukeFlash: 0, bloodVig: 0, flashLife: 0,
   camMode: 'chase', // 'free' | 'chase' (2nd-person over-the-shoulder action view!)
-  camTx: 0, camTz: 0, camYaw: 0.55, camPitch: 0.52, camDist: 95, camShake: 0,
+  camTx: 0, camTz: 0, camYaw: 0.55, camPitch: 0.78, camDist: 95, camShake: 0,
+  camTargetYaw: 0.55, camTargetPitch: 0.78, camTargetDist: 95, pipYaw: 0.62,
   followIdx: 0, pipIdx: 1, pipOpen: true,
   rightDrag: false, lastM: { x: 0, y: 0 }, keys: new Set(),
   upg: {},
@@ -909,13 +998,15 @@ function generateRandomWorld(seed) {
   }
 
   surfTex.needsUpdate = true;
+  const detailNrm = assets.tex.tex_terrain_detail_normal || assets.tex.asphalt_normal;
+  if (detailNrm) { detailNrm.repeat.set(96, 96); detailNrm.needsUpdate = true; }
   const terrainMat = new THREE.MeshStandardMaterial({
     map: surfTex,
-    normalMap: assets.tex.asphalt_normal,
-    normalScale: new THREE.Vector2(0.7, 0.7),
-    roughness: 0.72,
-    metalness: 0.06,
-    envMapIntensity: 0.75,
+    normalMap: detailNrm,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughness: 0.76,
+    metalness: 0.05,
+    envMapIntensity: 0.72,
   });
   terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
   terrainMesh.receiveShadow = true;
@@ -1035,20 +1126,24 @@ function spawnBloodDroplet(x, y, z, spd = 20, big = false) {
   });
 }
 
-const bloodPopMat = new THREE.MeshStandardMaterial({ color: 0x99040a, roughness: 0.08, transparent: true, opacity: 0.88, depthWrite: false });
-function spawnBloodPop(x, y, z, maxR = 2.8) {
-  if (S.bloodPops.length >= 65) { const old = S.bloodPops.shift(); fxGroup.remove(old.mesh); }
-  const m = new THREE.Mesh(sphereGeo, bloodPopMat);
-  m.position.set(x, y, z); m.scale.setScalar(0.35); fxGroup.add(m);
-  S.bloodPops.push({ mesh: m, maxR, life: 0.16, maxL: 0.16 });
+function spawnBloodPop(x, y, z, maxR = 3.6) {
+  if (S.bloodPops.length >= 70) { const old = S.bloodPops.shift(); fxGroup.remove(old.mesh); old.mat.dispose(); }
+  const mat = assets.mats.bloodBurst.clone();
+  mat.rotation = Math.random() * Math.PI * 2;
+  const sp = new THREE.Sprite(mat);
+  sp.position.set(x, y, z); sp.scale.setScalar(maxR * 0.45); fxGroup.add(sp);
+  S.bloodPops.push({ mesh: sp, mat, maxR: maxR * 1.9, life: 0.24, maxL: 0.24 });
 }
 
-function spawnFireball(x, y, z, maxS, hex = 0xff5a14) {
-  if (S.fireballs.length >= 85) { const old = S.fireballs.shift(); fxGroup.remove(old.mesh); }
-  const m = new THREE.Mesh(sphereGeo, new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.84, depthWrite: false }));
-  m.position.set(x, y, z); m.scale.setScalar(0.6); fxGroup.add(m);
-  S.fireballs.push({ mesh: m, maxS, life: 0.34, maxL: 0.34 });
-  if (Math.random() < 0.55) spawnSmoke(x + (Math.random() - 0.5) * 4, y + 2, z + (Math.random() - 0.5) * 4, maxS * 2.2, false, 2.2);
+function spawnFireball(x, y, z, maxS, hex = 0xff7a22) {
+  if (S.fireballs.length >= 85) { const old = S.fireballs.shift(); fxGroup.remove(old.mesh); old.mat.dispose(); }
+  const mat = assets.mats.explosionFlame.clone();
+  mat.color.setHex(hex === 0xff5a14 || hex === 0xff681a || hex === 0xff5a18 || hex === 0xff6418 || hex === 0xff7820 ? 0xffffff : hex);
+  mat.rotation = (Math.random() - 0.5) * 0.5;
+  const sp = new THREE.Sprite(mat);
+  sp.position.set(x, y + maxS * 0.35, z); sp.scale.setScalar(maxS * 0.75); fxGroup.add(sp);
+  S.fireballs.push({ mesh: sp, mat, maxS: maxS * 2.4, life: 0.42, maxL: 0.42 });
+  if (Math.random() < 0.6) spawnSmoke(x + (Math.random() - 0.5) * 4, y + 2, z + (Math.random() - 0.5) * 4, maxS * 2.2, false, 2.3);
 }
 
 function spawnRing(x, z, maxR, hex = 0xd9b890) {
@@ -1325,8 +1420,8 @@ function selectMainChaseUnit(idx) {
   S.camMode = 'chase';
   const u = S.units[S.followIdx];
   const m = UNIT_META[u.type];
-  S.camDist = m.isoDist;
-  S.camPitch = 0.78; // Rock-steady 2.5D isometric tactical angle (~45 deg) — ZERO dizziness!
+  S.camTargetDist = m.isoDist;
+  S.camTargetPitch = 0.78; // Rock-steady 2.5D isometric tactical angle (~45 deg), freely rotatable 360 deg!
   if (S.units.length > 1 && S.pipIdx === S.followIdx) {
     S.pipIdx = (S.followIdx + 1) % S.units.length;
   }
@@ -1347,8 +1442,8 @@ function selectPipUnit(idx) {
 
 function setFreeGodView() {
   S.camMode = 'free';
-  S.camPitch = 0.78;
-  S.camDist = Math.max(120, S.camDist);
+  S.camTargetPitch = 0.78;
+  S.camTargetDist = Math.max(120, S.camTargetDist);
   $('btn-cam-mode').textContent = '🎥 2.5D自由视角 [TAB切部队]';
   updateRosterHUD();
 }
@@ -1522,9 +1617,10 @@ $('btn-play-again').addEventListener('click', () => {
   $('start-overlay').classList.remove('hidden');
 });
 
-// PiP Second-Person Director Controls!
+// PiP 2.5D Second-Perspective Director Controls!
 $('pip-prev').addEventListener('click', () => selectPipUnit(S.pipIdx - 1));
 $('pip-next').addEventListener('click', () => selectPipUnit(S.pipIdx + 1));
+$('pip-rot').addEventListener('click', () => { S.pipYaw += Math.PI * 0.25; });
 $('pip-swap').addEventListener('click', () => {
   if (S.units.length === 0) return;
   const oldMain = S.followIdx;
@@ -1541,21 +1637,27 @@ $('pip-restore').addEventListener('click', () => {
   $('pip-frame').classList.remove('hidden');
   $('pip-restore').classList.add('hidden');
 });
+$('btn-rot-l').addEventListener('click', () => { S.camTargetYaw += Math.PI * 0.25; });
+$('btn-rot-r').addEventListener('click', () => { S.camTargetYaw -= Math.PI * 0.25; });
 
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
   sfx.unlock();
-  if (e.button === 2 || e.button === 0) { S.rightDrag = true; S.lastM = { x: e.clientX, y: e.clientY }; }
+  if (e.button === 2 || e.button === 0 || e.button === 1) {
+    S.rightDrag = true;
+    S.lastM = { x: e.clientX, y: e.clientY };
+    canvas.style.cursor = 'grabbing';
+  }
 });
 window.addEventListener('pointermove', (e) => {
   if (S.rightDrag) {
-    S.camYaw -= (e.clientX - S.lastM.x) * 0.005;
-    S.camPitch = Math.max(0.16, Math.min(1.42, S.camPitch + (e.clientY - S.lastM.y) * 0.004));
+    S.camTargetYaw -= (e.clientX - S.lastM.x) * 0.0065;
+    S.camTargetPitch = Math.max(0.18, Math.min(1.42, S.camTargetPitch + (e.clientY - S.lastM.y) * 0.0045));
     S.lastM = { x: e.clientX, y: e.clientY };
   }
 });
-window.addEventListener('pointerup', () => { S.rightDrag = false; });
-canvas.addEventListener('wheel', (e) => { S.camDist = Math.max(18, Math.min(560, S.camDist + e.deltaY * 0.22)); }, { passive: true });
+window.addEventListener('pointerup', () => { S.rightDrag = false; canvas.style.cursor = 'grab'; });
+canvas.addEventListener('wheel', (e) => { S.camTargetDist = Math.max(18, Math.min(560, S.camTargetDist + e.deltaY * 0.22)); }, { passive: true });
 window.addEventListener('keydown', (e) => {
   S.keys.add(e.code);
   if (S.paused && currentDraftOptions.length > 0) {
@@ -1568,6 +1670,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyE') { if (S.pendingDrafts > 0) openPendingDraft(); }
   else if (e.code === 'Tab') { e.preventDefault(); if (S.units.length) selectMainChaseUnit(S.followIdx + 1); }
   else if (e.code === 'KeyQ') { if (S.units.length) selectPipUnit(S.pipIdx + 1); }
+  else if (e.code === 'KeyR') { S.camTargetPitch = 0.78; S.camTargetYaw = 0.55; }
 });
 window.addEventListener('keyup', (e) => S.keys.delete(e.code));
 window.addEventListener('resize', () => {
@@ -1586,19 +1689,28 @@ function syncNatureInstanced(useFrustum = true) {
       tmpSphere.center.set(tr.x, tr.y + 6, tr.z); tmpSphere.radius = 12;
       if (!camFrustum.intersectsSphere(tmpSphere)) continue;
     }
-    const im = tr.type === 'pine' ? pineInst : oakInst;
-    const idx = tr.type === 'pine' ? pc : oc;
+    const isPine = tr.type === 'pine';
+    const idx = isPine ? pc : oc;
     if (idx >= TREE_CAP) continue;
     dummy.position.set(tr.x, tr.y, tr.z);
     if (tr.state === 'stand') dummy.rotation.set(0, tr.rotY, 0);
     else dummy.rotation.set(Math.cos(tr.fallDir) * tr.fallAng, tr.rotY, Math.sin(tr.fallDir) * tr.fallAng);
     dummy.scale.setScalar(tr.s);
     dummy.updateMatrix();
-    im.setMatrixAt(idx, dummy.matrix);
-    if (tr.type === 'pine') pc++; else oc++;
+    if (isPine) {
+      pineTrunkInst.setMatrixAt(idx, dummy.matrix);
+      pineLeafInst.setMatrixAt(idx, dummy.matrix);
+      pc++;
+    } else {
+      oakTrunkInst.setMatrixAt(idx, dummy.matrix);
+      oakLeafInst.setMatrixAt(idx, dummy.matrix);
+      oc++;
+    }
   }
-  pineInst.count = pc; pineInst.instanceMatrix.needsUpdate = true;
-  oakInst.count = oc; oakInst.instanceMatrix.needsUpdate = true;
+  pineTrunkInst.count = pc; pineTrunkInst.instanceMatrix.needsUpdate = true;
+  pineLeafInst.count = pc; pineLeafInst.instanceMatrix.needsUpdate = true;
+  oakTrunkInst.count = oc; oakTrunkInst.instanceMatrix.needsUpdate = true;
+  oakLeafInst.count = oc; oakLeafInst.instanceMatrix.needsUpdate = true;
 
   let gc = 0;
   for (const g of S.grassTufts) {
@@ -1661,7 +1773,14 @@ function tick(now) {
   fpsFrames++; fpsAcc += rawDt;
   if (fpsAcc >= 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsFrames = 0; fpsAcc = 0; }
 
-  // 1. Main Camera Control (Rock-Steady 2.5D Isometric View — ZERO auto-spin, ZERO jitter!)
+  // 1. Main Camera Control (Rock-Steady 2.5D + Smooth 360-deg 3D Orbit Rotation via Drag or Z/C!)
+  if (S.keys.has('KeyZ')) S.camTargetYaw += 1.65 * rawDt;
+  if (S.keys.has('KeyC')) S.camTargetYaw -= 1.65 * rawDt;
+  const rotSmooth = Math.min(1, rawDt * 12.0);
+  S.camYaw += (S.camTargetYaw - S.camYaw) * rotSmooth;
+  S.camPitch += (S.camTargetPitch - S.camPitch) * rotSmooth;
+  S.camDist += (S.camTargetDist - S.camDist) * Math.min(1, rawDt * 10.0);
+
   const pan = (120 + S.camDist * 0.65) * rawDt;
   const fx = -Math.sin(S.camYaw), fz = -Math.cos(S.camYaw);
   const rx = Math.cos(S.camYaw), rz = -Math.sin(S.camYaw);
@@ -1845,94 +1964,179 @@ function tick(now) {
     }
     if (natureDirty) { syncNatureInstanced(true); natureDirty = false; }
 
-    // ==================== SMART SECTOR-SWEEP HEATMAP AUTONOMOUS ARMY AI (8 CLASSES!) ====================
+    // ==================== SMART SECTOR-SWEEP HEATMAP AI + ANTI-CLIPPING COLLISION PHYSICS ====================
     claimedHeatCells.clear();
     for (const u of S.units) {
       if (u.targetCell >= 0) claimedHeatCells.add(u.targetCell);
     }
 
+    // 1. Pairwise unit-to-unit soft separation so squads NEVER clip/merge into each other!
+    for (let i = 0; i < S.units.length; i++) {
+      const a = S.units[i];
+      const aAir = a.type === 'jet' || a.type === 'apache' || a.type === 'cultivator';
+      for (let j = i + 1; j < S.units.length; j++) {
+        const b = S.units[j];
+        const bAir = b.type === 'jet' || b.type === 'apache' || b.type === 'cultivator';
+        if (aAir !== bAir) continue;
+        const minSep = (a.type === 'kaiju' || b.type === 'kaiju') ? 17.0 : aAir ? 15.0 : 9.8;
+        const sdx = a.x - b.x, sdz = a.z - b.z;
+        const d2 = sdx * sdx + sdz * sdz;
+        if (d2 < minSep * minSep && d2 > 0.001) {
+          const d = Math.sqrt(d2);
+          const push = (minSep - d) * 0.45;
+          const nx = sdx / d, nz = sdz / d;
+          a.x += nx * push; a.z += nz * push;
+          b.x -= nx * push; b.z -= nz * push;
+        }
+      }
+    }
+
+    const alignVehicleSlope = (u, yLift = 0) => {
+      const th = getTerrainH(u.x, u.z) + yLift;
+      u.y += (th - u.y) * Math.min(1, dt * 8.0);
+      const fx = -Math.sin(u.rotY), fz = -Math.cos(u.rotY);
+      const rx = Math.cos(u.rotY), rz = -Math.sin(u.rotY);
+      const hF = getTerrainH(u.x + fx * 3.2, u.z + fz * 3.2);
+      const hB = getTerrainH(u.x - fx * 3.2, u.z - fz * 3.2);
+      const hR = getTerrainH(u.x + rx * 2.2, u.z + rz * 2.2);
+      const hL = getTerrainH(u.x - rx * 2.2, u.z - rz * 2.2);
+      const tgtPitch = Math.max(-0.42, Math.min(0.42, Math.atan2(hF - hB, 6.4)));
+      const tgtRoll = Math.max(-0.36, Math.min(0.36, Math.atan2(hL - hR, 4.4)));
+      u.pitch = (u.pitch || 0) + (tgtPitch - (u.pitch || 0)) * Math.min(1, dt * 7.0);
+      u.roll = (u.roll || 0) + (tgtRoll - (u.roll || 0)) * Math.min(1, dt * 7.0);
+      u.mesh.rotation.order = 'YXZ';
+      u.mesh.position.set(u.x, u.y, u.z);
+      u.mesh.rotation.set(u.pitch, u.rotY, u.roll);
+    };
+
     for (const u of S.units) {
       const meta = UNIT_META[u.type];
       u.retargetT -= dt; u.fireCd -= dt * S.upg.fireRate; u.mgCd -= dt * S.upg.fireRate; u.treadT -= dt;
+      u.stuckT = (u.stuckT || 0) + dt;
+      const isGround = u.type === 'tank' || u.type === 'flamer' || u.type === 'tesla' || u.type === 'kaiju';
 
-      // Check if current target cell is empty -> immediately sweep to next densest nearby horde!
-      const cellEmpty = u.targetCell >= 0 && cellDensity[u.targetCell] < 4;
-      if (u.retargetT <= 0 || cellEmpty || Math.hypot(u.tx - u.x, u.tz - u.z) < 18) {
+      // Anti-stuck watchdog for ground vehicles: if wedged, blast obstacle & re-route cleanly!
+      if (isGround && u.stuckT >= 1.5) {
+        const moved = Math.hypot(u.x - (u.lastCheckX ?? u.x), u.z - (u.lastCheckZ ?? u.z));
+        if (moved < 2.8) {
+          aoeDestruction(u.x - Math.sin(u.rotY) * 14, u.z - Math.cos(u.rotY) * 14, 18, 520, 26, 0xff7820, true, 0.8, true, u);
+          u.retargetT = 0;
+        }
+        u.lastCheckX = u.x; u.lastCheckZ = u.z; u.stuckT = 0;
+      }
+
+      const cellEmpty = u.targetCell >= 0 && cellDensity[u.targetCell] < 5;
+      const distToTarget = Math.hypot(u.tx - u.x, u.tz - u.z);
+      if (u.retargetT <= 0 || cellEmpty || (u.type !== 'apache' && u.type !== 'cultivator' && distToTarget < 18)) {
         const preferLocal = u.type !== 'jet';
         const t = findBestHordeCell(u.x, u.z, u.type, preferLocal);
         u.tx = t.x; u.tz = t.z; u.targetCell = t.cell;
-        u.retargetT = u.type === 'jet' ? 2.4 : 1.8;
+        u.retargetT = u.type === 'jet' ? 2.6 : 2.0;
       }
 
-      const dx = u.tx - u.x, dz = u.tz - u.z, dist = Math.max(0.1, Math.hypot(dx, dz));
+      // Role-specific tactical steering: Apache & Cultivator orbit dense swarms at 38m instead of stalling!
+      let steerX = u.tx, steerZ = u.tz;
+      if ((u.type === 'apache' || u.type === 'cultivator') && distToTarget < 52) {
+        const ang = Math.atan2(u.z - u.tz, u.x - u.tx) + 0.75;
+        steerX = u.tx + Math.cos(ang) * 40;
+        steerZ = u.tz + Math.sin(ang) * 40;
+      }
+
+      const dx = steerX - u.x, dz = steerZ - u.z, dist = Math.max(0.1, Math.hypot(dx, dz));
       const desiredYaw = Math.atan2(-dx, -dz);
-      // Real physical turn-rate limit (no 180-deg instant teleport snaps!)
       let yawDiff = ((desiredYaw - u.rotY + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
       const maxTurn = meta.turnSpd * dt;
       const appliedTurn = Math.max(-maxTurn, Math.min(maxTurn, yawDiff));
       u.rotY += appliedTurn;
       u.bank = ((u.bank || 0) * 0.88) + Math.max(-0.48, Math.min(0.48, (appliedTurn / Math.max(0.001, dt)) * -0.22)) * 0.12;
 
-      // Real inertial speed ramp & drive along actual heading vector!
       const targetSpd = meta.spd * Math.min(1.65, S.upg.unitSpd) * (u.type === 'jet' ? 1.0 : Math.max(0.35, Math.cos(Math.min(Math.PI * 0.5, Math.abs(yawDiff)))));
       u.curSpd = (u.curSpd || 0) + (targetSpd - (u.curSpd || 0)) * Math.min(1, dt * 2.8);
       const fwdX = -Math.sin(u.rotY), fwdZ = -Math.cos(u.rotY);
       u.x = Math.max(-WORLD_HALF + 25, Math.min(WORLD_HALF - 25, u.x + fwdX * u.curSpd * dt));
       u.z = Math.max(-WORLD_HALF + 25, Math.min(WORLD_HALF - 25, u.z + fwdZ * u.curSpd * dt));
 
+      // Ground unit vs Intact Skyscraper ANTI-CLIPPING collision! (Kaiju physically smashes walls; tanks slide around!)
+      if (isGround) {
+        const uRad = u.type === 'kaiju' ? 8.2 : 4.6;
+        for (const b of S.buildings) {
+          if (b.dead || b.collapsing) continue;
+          const bdx = u.x - b.x, bdz = u.z - b.z;
+          const minD = b.r + uRad;
+          const d2 = bdx * bdx + bdz * bdz;
+          if (d2 < minD * minD && d2 > 0.001) {
+            const d = Math.sqrt(d2);
+            const nx = bdx / d, nz = bdz / d;
+            u.x = b.x + nx * minD;
+            u.z = b.z + nz * minD;
+            if (u.type === 'kaiju') {
+              // 22m Mech smashes straight through concrete buildings with physical impact!
+              b.hp -= 520 * dt;
+              if (b.hp <= 0) aoeDestruction(b.x, b.z, 18, 600, 30, 0xff8224, false, 0, true, u);
+            }
+          }
+        }
+      }
+
       if (u.type === 'jet') {
         const ty = getTerrainH(u.x, u.z) + 52;
         u.y += (ty - u.y) * Math.min(1, dt * 3.5);
+        u.mesh.rotation.order = 'YXZ';
         u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, u.bank);
-        if (dist < 145 && u.fireCd <= 0) {
-          u.fireCd = 1.65; sfx.jet();
+        if (distToTarget < 155 && u.fireCd <= 0) {
+          u.fireCd = 1.55; sfx.jet();
           for (let k = 0; k < S.upg.jetBombs; k++) {
             const mm = new THREE.Mesh(boxGeo, missileMat); mm.scale.set(0.7, 0.7, 2.5);
-            mm.position.set(u.x + (Math.random() - 0.5) * 12, u.y - 3, u.z + (Math.random() - 0.5) * 12);
+            mm.position.set(u.x + (Math.random() - 0.5) * 10, u.y - 3, u.z + (Math.random() - 0.5) * 10);
             fxGroup.add(mm);
-            const tx = u.tx + (Math.random() - 0.5) * 56, tz = u.tz + (Math.random() - 0.5) * 56;
+            // Linear carpet-bombing spread along the flight path across the megahorde!
+            const along = (k - (S.upg.jetBombs - 1) * 0.5) * 9.5;
+            const tx = u.tx + fwdX * along + (Math.random() - 0.5) * 24;
+            const tz = u.tz + fwdZ * along + (Math.random() - 0.5) * 24;
             const ddx = tx - mm.position.x, ddy = getTerrainH(tx, tz) - mm.position.y, ddz = tz - mm.position.z;
             const len = Math.max(1, Math.hypot(ddx, ddy, ddz));
-            S.missiles.push({ mesh: mm, vx: (ddx / len) * 125, vy: (ddy / len) * 125, vz: (ddz / len) * 125, owner: u });
+            S.missiles.push({ mesh: mm, vx: (ddx / len) * 128, vy: (ddy / len) * 128, vz: (ddz / len) * 128, owner: u });
           }
         }
       } else if (u.type === 'apache') {
-        // Low-altitude hovering gunship: smooth banking & altitude damping!
         u.step += dt * 10;
         const ty = getTerrainH(u.x, u.z) + 23 + Math.sin(u.step * 0.25) * 0.9;
         u.y += (ty - u.y) * Math.min(1, dt * 4.0);
+        u.mesh.rotation.order = 'YXZ';
         u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0.10, u.rotY, u.bank * 0.85);
         if (u.mgCd <= 0) {
           u.mgCd = 0.14;
-          const nzi = findNearestZombieInRange(u.x, u.z, 115);
-          if (nzi >= 0) {
-            spawnLightningArc(u.x, u.y - 1.5, u.z, zX[nzi], zY[nzi] + 1, zZ[nzi], 0xffcc55);
-            aoeDestruction(zX[nzi], zZ[nzi], 8, 165 * S.upg.mgPow, 20, 0xff922e, false, 0, true, u);
+          const cl = findBestAimClusterInRange(u.x, u.z, 120);
+          if (cl) {
+            spawnLightningArc(u.x, u.y - 1.5, u.z, cl.x, getTerrainH(cl.x, cl.z) + 1, cl.z, 0xffcc55);
+            aoeDestruction(cl.x, cl.z, 9.5, 175 * S.upg.mgPow, 20, 0xff922e, false, 0, true, u);
           }
         }
-        if (dist < 135 && u.fireCd <= 0) {
-          u.fireCd = 1.35; sfx.boom(0.95);
-          for (let k = 0; k < S.upg.heliRockets; k++) {
-            const mm = new THREE.Mesh(boxGeo, shellMat); mm.scale.set(0.45, 0.45, 2.0);
-            mm.position.set(u.x + (Math.random() - 0.5) * 6, u.y - 2, u.z + (Math.random() - 0.5) * 6);
-            fxGroup.add(mm);
-            const tx = u.tx + (Math.random() - 0.5) * 44, tz = u.tz + (Math.random() - 0.5) * 44;
-            const ddx = tx - mm.position.x, ddy = getTerrainH(tx, tz) - mm.position.y, ddz = tz - mm.position.z;
-            const len = Math.max(1, Math.hypot(ddx, ddy, ddz));
-            S.missiles.push({ mesh: mm, vx: (ddx / len) * 120, vy: (ddy / len) * 120, vz: (ddz / len) * 120, owner: u });
+        if (u.fireCd <= 0) {
+          const cl = findBestAimClusterInRange(u.x, u.z, 150);
+          if (cl) {
+            u.fireCd = 1.25; sfx.boom(0.95);
+            for (let k = 0; k < S.upg.heliRockets; k++) {
+              const mm = new THREE.Mesh(boxGeo, shellMat); mm.scale.set(0.45, 0.45, 2.0);
+              mm.position.set(u.x + (Math.random() - 0.5) * 6, u.y - 2, u.z + (Math.random() - 0.5) * 6);
+              fxGroup.add(mm);
+              const tx = cl.x + (Math.random() - 0.5) * 34, tz = cl.z + (Math.random() - 0.5) * 34;
+              const ddx = tx - mm.position.x, ddy = getTerrainH(tx, tz) - mm.position.y, ddz = tz - mm.position.z;
+              const len = Math.max(1, Math.hypot(ddx, ddy, ddz));
+              S.missiles.push({ mesh: mm, vx: (ddx / len) * 122, vy: (ddy / len) * 122, vz: (ddz / len) * 122, owner: u });
+            }
           }
         }
       } else if (u.type === 'tesla') {
-        // High-voltage Tesla Coil Tank: bouncing 10-26 chain lightning arcs mowing down clusters!
-        u.y = getTerrainH(u.x, u.z);
-        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
+        alignVehicleSlope(u, 0);
         let cr = 0;
         queryZombies(u.x, u.z, 6, (zi) => { if (Math.hypot(zX[zi] - u.x, zZ[zi] - u.z) < 5.2) { killZombieIdx(zi, 20, 2, true, u); cr++; } });
         addKills(cr, u);
         if (u.fireCd <= 0) {
-          const firstZi = findNearestZombieInRange(u.x, u.z, 110);
+          const cl = findBestAimClusterInRange(u.x, u.z, 115);
+          const firstZi = cl ? findNearestZombieInRange(cl.x, cl.z, 35) : findNearestZombieInRange(u.x, u.z, 115);
           if (firstZi >= 0) {
-            u.fireCd = 0.52; sfx.tesla();
+            u.fireCd = 0.50; sfx.tesla();
             let curX = u.x, curY = u.y + 5.2, curZ = u.z;
             let curZi = firstZi;
             const hitSet = new Set();
@@ -1941,13 +2145,12 @@ function tick(now) {
               hitSet.add(curZi);
               const nx = zX[curZi], ny = zY[curZi] + 1.2, nz = zZ[curZi];
               spawnLightningArc(curX, curY, curZ, nx, ny, nz, 0x52ecff);
-              zHp[curZi] -= 320 * S.upg.teslaDmg * S.upg.dmgMul;
+              zHp[curZi] -= 340 * S.upg.teslaDmg * S.upg.dmgMul;
               if (zHp[curZi] <= 0) { killZombieIdx(curZi, 24, 2, true, u); tk++; }
               if (S.upg.teslaBlast > 0 && Math.random() < 0.5) aoeDestruction(nx, nz, 12, 220, 22, 0x42e4ff, true, 0, true, u);
               curX = nx; curY = ny; curZ = nz;
-              // Find next unhit zombie within bounce radius!
-              let nextZi = -1, bestD2 = (28 + S.upg.teslaChain) ** 2;
-              queryZombies(curX, curZ, 36, (cand) => {
+              let nextZi = -1, bestD2 = (30 + S.upg.teslaChain) ** 2;
+              queryZombies(curX, curZ, 38, (cand) => {
                 if (hitSet.has(cand)) return;
                 const d2 = (zX[cand] - curX) ** 2 + (zZ[cand] - curZ) ** 2;
                 if (d2 < bestD2) { bestD2 = d2; nextZi = cand; }
@@ -1958,28 +2161,29 @@ function tick(now) {
           }
         }
       } else if (u.type === 'cultivator') {
-        u.step += dt * 4;
-        u.y = getTerrainH(u.x, u.z) + 15 + Math.sin(u.step) * 2.2;
-        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
+        u.step += dt * 3.6;
+        const ty = getTerrainH(u.x, u.z) + 15 + Math.sin(u.step) * 1.4;
+        u.y += (ty - u.y) * Math.min(1, dt * 4.5);
+        u.mesh.rotation.order = 'YXZ';
+        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, u.bank * 0.5);
         if (u.fireCd <= 0) {
-          const nzi = findNearestZombieInRange(u.x, u.z, 115);
-          const aimX = nzi >= 0 ? zX[nzi] : u.tx, aimZ = nzi >= 0 ? zZ[nzi] : u.tz;
-          if (nzi >= 0 || dist < 110) {
-            u.fireCd = 1.05; sfx.swords();
+          const cl = findBestAimClusterInRange(u.x, u.z, 130);
+          if (cl) {
+            u.fireCd = 1.02; sfx.swords();
             const blades = [];
             const cnt = Math.min(60, Math.floor(26 * S.upg.swordPow));
             const sMat = new THREE.MeshStandardMaterial({ color: 0x62f5c8, emissive: 0x24a880, emissiveIntensity: 0.75 });
             for (let k = 0; k < cnt; k++) {
-              const bx = aimX + (Math.random() - 0.5) * 46, bz = aimZ + (Math.random() - 0.5) * 46;
+              const bx = cl.x + (Math.random() - 0.5) * 44, bz = cl.z + (Math.random() - 0.5) * 44;
               const sm = new THREE.Mesh(swordGeo, sMat);
               sm.position.set(bx, u.y + 24 + Math.random() * 26, bz); fxGroup.add(sm);
               blades.push({ mesh: sm, x: bx, y: sm.position.y, z: bz, hit: false });
             }
             S.rains.push({ blades, life: 1.15, owner: u });
-            aoeDestruction(aimX, aimZ, 26, 620 * S.upg.swordPow, 28, 0x38e8b0, true, 1.4, true, u);
+            aoeDestruction(cl.x, cl.z, 27, 640 * S.upg.swordPow, 28, 0x38e8b0, true, 1.4, true, u);
             if (S.upg.thunderLvl > 0) {
               for (let l = 0; l < 3 + S.upg.thunderLvl * 2; l++) {
-                const lx = aimX + (Math.random() - 0.5) * 55, lz = aimZ + (Math.random() - 0.5) * 55;
+                const lx = cl.x + (Math.random() - 0.5) * 52, lz = cl.z + (Math.random() - 0.5) * 52;
                 spawnLightningArc(lx, getTerrainH(lx, lz) + 120, lz, lx, getTerrainH(lx, lz), lz, 0xc084fc);
                 aoeDestruction(lx, lz, 18, 480, 28, 0xa855f7, true, 1.8, true, u);
               }
@@ -1987,70 +2191,66 @@ function tick(now) {
           }
         }
       } else if (u.type === 'flamer') {
-        u.y = getTerrainH(u.x, u.z);
-        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
+        alignVehicleSlope(u, 0);
         if (u.treadT <= 0) { u.treadT = 0.22; igniteGrass(u.x, u.z, 24); }
         let cr = 0;
         queryZombies(u.x, u.z, 7, (zi) => { if (Math.hypot(zX[zi] - u.x, zZ[zi] - u.z) < 6.5) { killZombieIdx(zi, 22, 2, true, u); cr++; } });
         addKills(cr, u);
         if (u.fireCd <= 0) {
           u.fireCd = 0.16;
-          const nzi = findNearestZombieInRange(u.x, u.z, 48);
-          const ax = nzi >= 0 ? zX[nzi] : (u.x + (dx / dist) * 20);
-          const az = nzi >= 0 ? zZ[nzi] : (u.z + (dz / dist) * 20);
+          const cl = findBestAimClusterInRange(u.x, u.z, 55);
+          const ax = cl ? cl.x : (u.x + fwdX * 20);
+          const az = cl ? cl.z : (u.z + fwdZ * 20);
           igniteGrass(ax, az, 28);
-          aoeDestruction(ax, az, 19, 240 * S.upg.fireDmg, 22, 0xff5a12, true, 0, true, u);
+          aoeDestruction(ax, az, 20, 260 * S.upg.fireDmg, 22, 0xff5a12, true, 0, true, u);
         }
       } else if (u.type === 'kaiju') {
-        u.step += dt * 4.2;
-        u.y = getTerrainH(u.x, u.z) + Math.abs(Math.sin(u.step)) * 1.1;
-        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
+        u.step += dt * 3.8;
+        alignVehicleSlope(u, Math.abs(Math.sin(u.step)) * 0.9);
         let st = 0;
         queryZombies(u.x, u.z, 12, (zi) => { if (Math.hypot(zX[zi] - u.x, zZ[zi] - u.z) < 11.0) { killZombieIdx(zi, 30, 2, true, u); st++; } });
         addKills(st, u);
         for (const tr of S.trees) if (tr.state === 'stand' && Math.hypot(tr.x - u.x, tr.z - u.z) < 9.5) { tr.state = 'fall'; tr.fallDir = u.rotY; S.destroyedTrees++; natureDirty = true; }
-        if (u.fireCd <= 0) { u.fireCd = 1.9; u.breathT = 1.25; sfx.roar(); triggerFlash(u.x, u.y + 14, u.z, 0xff922e, 55, 0.7); }
+        if (u.fireCd <= 0) { u.fireCd = 1.85; u.breathT = 1.25; sfx.roar(); triggerFlash(u.x, u.y + 14, u.z, 0xff922e, 55, 0.7); }
         if (u.breathT > 0) {
           u.breathT -= dt;
-          const bx = -Math.sin(u.rotY), bz = -Math.cos(u.rotY);
           const steps = Math.min(9, Math.floor(6 * Math.sqrt(S.upg.kaijuPow)));
           for (let s = 1; s <= steps; s++) {
-            aoeDestruction(u.x + bx * s * 14, u.z + bz * s * 14, 15, 420 * S.upg.kaijuPow * dt * 10, 28, 0xff7820, true, 0.45, true, u);
+            aoeDestruction(u.x + fwdX * s * 14, u.z + fwdZ * s * 14, 15, 420 * S.upg.kaijuPow * dt * 10, 28, 0xff7820, true, 0.45, true, u);
           }
         }
       } else {
-        // M1A2 Main Battle Tank: Independent coaxial HMG + multi-barrel 120mm HE-FRAG shells while charging!
-        u.y = getTerrainH(u.x, u.z);
-        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
+        // M1A2 Main Battle Tank: Slope-aligned hull + cluster-aiming 120mm HE-FRAG + coaxial HMG!
+        alignVehicleSlope(u, 0);
         let cr = 0;
         queryZombies(u.x, u.z, 6.5, (zi) => { if (Z_SPEC_LIST[zType[zi]].key !== 'flyer' && Math.hypot(zX[zi] - u.x, zZ[zi] - u.z) < 5.6) { killZombieIdx(zi, 24, 2, true, u); cr++; } });
         if (cr > 0) { addKills(cr, u); if (u.treadT <= 0) { u.treadT = 0.16; paintSurface(u.x, u.z, 3.4, 'blood', 2); } }
         for (const tr of S.trees) if (tr.state === 'stand' && Math.hypot(tr.x - u.x, tr.z - u.z) < 5.8) { tr.state = 'fall'; tr.fallDir = u.rotY; S.destroyedTrees++; natureDirty = true; }
 
-        // Independent Coaxial Heavy Machine Gun sweeps nearest zombies continuously!
         if (u.mgCd <= 0) {
-          const nzi = findNearestZombieInRange(u.x, u.z, 85);
-          if (nzi >= 0) {
+          const cl = findBestAimClusterInRange(u.x, u.z, 90);
+          if (cl) {
             u.mgCd = 0.15;
-            spawnLightningArc(u.x, u.y + 3.0, u.z, zX[nzi], zY[nzi] + 1.0, zZ[nzi], 0xffe488);
-            aoeDestruction(zX[nzi], zZ[nzi], 6.5, 135 * S.upg.mgPow, 18, 0xffaa30, false, 0, true, u);
+            spawnLightningArc(u.x, u.y + 3.0, u.z, cl.x, getTerrainH(cl.x, cl.z) + 1.0, cl.z, 0xffe488);
+            aoeDestruction(cl.x, cl.z, 7.5, 145 * S.upg.mgPow, 18, 0xffaa30, false, 0, true, u);
           }
         }
-        // Main 120mm HE-FRAG Cannon targets nearest dense zombie or target sector!
         if (u.fireCd <= 0) {
-          const nzi = findNearestZombieInRange(u.x, u.z, 130);
-          const aimDx = nzi >= 0 ? (zX[nzi] - u.x) : dx;
-          const aimDz = nzi >= 0 ? (zZ[nzi] - u.z) : dz;
-          u.fireCd = 0.48; sfx.boom(0.82);
-          const shots = Math.min(4, S.upg.tankMulti);
-          for (let s = 0; s < shots; s++) {
-            const spread = (s - (shots - 1) * 0.5) * 0.09;
-            const ang = Math.atan2(aimDx, aimDz) + spread;
-            const vx = Math.sin(ang), vz = Math.cos(ang);
-            const sh = new THREE.Mesh(boxGeo, shellMat); sh.scale.set(0.65, 0.65, 2.2);
-            sh.position.set(u.x + vx * 5.5, u.y + 2.3, u.z + vz * 5.5); sh.rotation.y = Math.atan2(-vx, -vz);
-            fxGroup.add(sh);
-            S.shells.push({ mesh: sh, vx: vx * 140, vy: 1.8, vz: vz * 140, life: 1.4, owner: u });
+          // Aim 120mm cannon directly into the DENSEST cluster center inside 145m!
+          const cl = findBestAimClusterInRange(u.x, u.z, 145);
+          if (cl) {
+            const aimDx = cl.x - u.x, aimDz = cl.z - u.z;
+            u.fireCd = 0.46; sfx.boom(0.82);
+            const shots = Math.min(4, S.upg.tankMulti);
+            for (let s = 0; s < shots; s++) {
+              const spread = (s - (shots - 1) * 0.5) * 0.08;
+              const ang = Math.atan2(aimDx, aimDz) + spread;
+              const vx = Math.sin(ang), vz = Math.cos(ang);
+              const sh = new THREE.Mesh(boxGeo, shellMat); sh.scale.set(0.65, 0.65, 2.2);
+              sh.position.set(u.x + vx * 5.5, u.y + 2.3, u.z + vz * 5.5); sh.rotation.y = Math.atan2(-vx, -vz);
+              fxGroup.add(sh);
+              S.shells.push({ mesh: sh, vx: vx * 145, vy: 1.8, vz: vz * 145, life: 1.4, owner: u });
+            }
           }
         }
       }
@@ -2146,11 +2346,27 @@ function tick(now) {
         vz = Math.cos(S.elapsed * 0.35 + zPh[i]) * zSpd[i] * 0.42;
       }
 
-      const nx = Math.max(-WORLD_HALF + 15, Math.min(WORLD_HALF - 15, x + vx * zdt));
-      const nz = Math.max(-WORLD_HALF + 15, Math.min(WORLD_HALF - 15, z + vz * zdt));
+      let nx = Math.max(-WORLD_HALF + 15, Math.min(WORLD_HALF - 15, x + vx * zdt));
+      let nz = Math.max(-WORLD_HALF + 15, Math.min(WORLD_HALF - 15, z + vz * zdt));
+      const sp = Z_SPEC_LIST[zType[i]];
+      // Anti-clipping: keep ground zombies outside intact skyscraper walls so hordes flow down streets!
+      if (isActive && sp.y === 0) {
+        for (let bi = 0; bi < S.buildings.length; bi++) {
+          const b = S.buildings[bi];
+          if (b.dead || b.collapsing) continue;
+          const bdx = nx - b.x, bdz = nz - b.z;
+          const minD = b.r + 1.1;
+          const d2 = bdx * bdx + bdz * bdz;
+          if (d2 < minD * minD && d2 > 0.001) {
+            const invD = minD / Math.sqrt(d2);
+            nx = b.x + bdx * invD;
+            nz = b.z + bdz * invD;
+            break;
+          }
+        }
+      }
       zX[i] = nx; zZ[i] = nz;
       zRotY[i] = Math.atan2(-vx, -vz);
-      const sp = Z_SPEC_LIST[zType[i]];
       zY[i] = sp.y > 0 ? getTerrainH(nx, nz) + sp.y + Math.sin(S.elapsed * 6 + zPh[i]) * 2.0 : getTerrainH(nx, nz);
     }
 
@@ -2217,8 +2433,10 @@ function tick(now) {
 
     for (let i = S.bloodPops.length - 1; i >= 0; i--) {
       const bp = S.bloodPops[i]; bp.life -= dt;
-      bp.mesh.scale.setScalar(bp.maxR * (0.25 + (1 - Math.max(0, bp.life / bp.maxL)) * 0.95));
-      if (bp.life <= 0) { fxGroup.remove(bp.mesh); S.bloodPops.splice(i, 1); }
+      const p = 1 - Math.max(0, bp.life / bp.maxL);
+      bp.mesh.scale.setScalar(bp.maxR * (0.35 + p * 0.95));
+      bp.mat.opacity = 0.94 * (1 - p * p);
+      if (bp.life <= 0) { fxGroup.remove(bp.mesh); bp.mat.dispose(); S.bloodPops.splice(i, 1); }
     }
     for (let i = S.mushrooms.length - 1; i >= 0; i--) {
       const m = S.mushrooms[i]; m.life -= dt;
@@ -2232,9 +2450,11 @@ function tick(now) {
       if (sm.life <= 0) { fxGroup.remove(sm.mesh); sm.mat.dispose(); S.smokePuffs.splice(i, 1); }
     }
     for (let i = S.fireballs.length - 1; i >= 0; i--) {
-      const f = S.fireballs[i]; f.life -= dt; f.mesh.position.y += dt * 4.5;
-      const p = 1 - Math.max(0, f.life / f.maxL); f.mesh.scale.setScalar(f.maxS * (p < 0.35 ? p / 0.35 : Math.max(0.05, 1 - (p - 0.35) * 1.25)));
-      if (f.life <= 0) { fxGroup.remove(f.mesh); S.fireballs.splice(i, 1); }
+      const f = S.fireballs[i]; f.life -= dt; f.mesh.position.y += dt * 5.2;
+      const p = 1 - Math.max(0, f.life / f.maxL);
+      f.mesh.scale.setScalar(f.maxS * (p < 0.30 ? (0.35 + (p / 0.30) * 0.65) : (1.0 + (p - 0.30) * 0.4)));
+      f.mat.opacity = 0.95 * (1 - p * p);
+      if (f.life <= 0) { fxGroup.remove(f.mesh); f.mat.dispose(); S.fireballs.splice(i, 1); }
     }
     for (let i = S.rings.length - 1; i >= 0; i--) {
       const r = S.rings[i]; r.life -= dt; r.mesh.scale.setScalar(2.0 + (1 - Math.max(0, r.life / r.maxL)) * r.maxR);
@@ -2305,9 +2525,10 @@ function tick(now) {
       const tgtPy = getTerrainH(pu.x, pu.z) + (pu.type === 'jet' ? 24 : pu.type === 'apache' ? 12 : pu.type === 'kaiju' ? 8 : 2.0);
       pipSmooth.y += (tgtPy - pipSmooth.y) * pLerp;
 
-      // Rock-steady fixed 2.5D oblique isometric angle (46 deg pitch, fixed 0.62 azimuth — ZERO spin/jitter!)
+      // Rock-steady user-rotatable 2.5D oblique isometric angle (smooth damped rotation!)
       const pipPitch = 0.80;
-      const pipYaw = 0.62;
+      pipSmooth.yaw = (pipSmooth.yaw ?? S.pipYaw) + (S.pipYaw - (pipSmooth.yaw ?? S.pipYaw)) * Math.min(1, rawDt * 8.0);
+      const pipYaw = pipSmooth.yaw;
       const dist = pm.isoDist * 0.92;
       pipCamera.aspect = rect.width / rect.height;
       pipCamera.updateProjectionMatrix();

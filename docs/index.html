@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>APOCALYPSE CRUSADE 3D V6 — 24,000 活尸海 · 第二视角导播 · 36 卡肉鸽自动屠尸</title>
-  <script type="module" crossorigin src="./assets/index-Ba_TI_Kj.js"></script>
+  <script type="module" crossorigin src="./assets/index-HYxcvz_6.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/index-C2ujVCD3.css">
 </head>
 <body>
@@ -30,6 +30,8 @@
 
       <div class="spacer"></div>
 
+      <button id="btn-rot-l" class="act-btn dark-btn" title="向左旋转视角 45° [Z]">⟲</button>
+      <button id="btn-rot-r" class="act-btn dark-btn" title="向右旋转视角 45° [C]">⟳</button>
       <button id="btn-cam-mode" class="act-btn blue-btn">🎥 2.5D 跟随视角 [TAB]</button>
       <button id="btn-autopop" class="act-btn dark-btn" title="关闭后升级不打断战斗，按 E 随时开卡">🔔 自动弹窗: 关</button>
       <button id="btn-speed" class="act-btn dark-btn">⏩ 1x</button>
@@ -54,17 +56,18 @@
     <!-- LIVE PICTURE-IN-PICTURE SECOND-PERSON ACTION CAMERA (BOTTOM RIGHT) -->
     <div id="pip-frame" class="hidden">
       <div class="pip-header">
-        <span id="pip-title">🎥 第二视角 · 待命</span>
+        <span id="pip-title">🎥 2.5D第二视角 · 待命</span>
         <div class="pip-btns">
-          <button id="pip-prev" title="切换上一支部队 [Q]">◀</button>
-          <button id="pip-next" title="切换下一支部队 [TAB]">▶</button>
-          <button id="pip-swap" title="切换为主屏幕第二人称追尾">⇄ 全屏</button>
+          <button id="pip-prev" title="切换上一支部队">◀</button>
+          <button id="pip-next" title="切换下一支部队 [Q]">▶</button>
+          <button id="pip-rot" title="旋转第二视角 45°">↻</button>
+          <button id="pip-swap" title="切换为主屏幕 2.5D 跟随">⇄ 全屏</button>
           <button id="pip-toggle" title="最小化/展开第二视角">✕</button>
         </div>
       </div>
       <div id="pip-viewport"></div>
       <div class="pip-footer">
-        <span id="pip-status">自动索敌猎杀最密尸海</span>
+        <span id="pip-status">集群热力锁敌 · 物理防穿模</span>
         <span id="pip-kills">0 杀</span>
       </div>
     </div>
@@ -80,7 +83,7 @@
     <!-- BOTTOM AUTONOMOUS ARMY SWITCHER & CARD DRAFT DOCK -->
     <div id="bottom-dock">
       <div id="army-roster" class="card">
-        <span class="army-tag">🎥 点击任意部队切第二视角：</span>
+        <span class="army-tag">🎥 点击任意部队切 2.5D 视角：</span>
         <div id="roster-list">等待选择初始王牌...</div>
       </div>
       <div id="action-row">
@@ -95,7 +98,7 @@
         </button>
         <button id="btn-more-z" class="mini-act">🧟 增投 +3000 尸海</button>
         <button id="btn-spawn-boss" class="mini-act purple">☠ 空投 44m 尸神</button>
-        <div class="cam-hint">WASD 自由巡航 · TAB 切换部队第二视角 · 右键旋转 · 滚轮缩放(18~560m) · E 领升级卡</div>
+        <div class="cam-hint">鼠标拖拽或 Z/C 键 360° 旋转视角 · R 复位 · WASD 巡航 · 滚轮缩放 · TAB 切部队 · E 领进化</div>
       </div>
     </div>
   </div>
