@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DEADLOCK 3D — Three.js + Blender PBR 写实城防血腥蹂躏</title>
-  <script type="module" crossorigin src="./assets/index-DXs9g6ax.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-CrO5d5k2.css">
+  <title>APOCALYPSE CRUSADE 3D — 1600m 全破坏世界 · 自动军团肉鸽屠尸</title>
+  <script type="module" crossorigin src="./assets/index-CkqhurdW.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BeF7iVtE.css">
 </head>
 <body>
   <canvas id="gl-canvas"></canvas>
@@ -14,89 +14,105 @@
   <div id="nuke-flash"></div>
 
   <div id="hud">
+    <!-- TOP BAR: Timer + Slaughter Stats + Map/Camera Controls -->
     <div id="top-bar">
-      <div class="card gate-card">
-        <div class="gate-row">
-          <span class="lbl">庇护所防线</span>
-          <strong id="gate-hp">100%</strong>
-        </div>
-        <div class="bar-bg"><div id="gate-fill"></div></div>
+      <div class="card timer-card">
+        <span class="lbl">限时屠杀倒计时</span>
+        <strong id="timer-val">03:00</strong>
       </div>
 
-      <div class="card stat-card"><span class="lbl">波次</span><strong id="wave-num" class="amber">WAVE 1</strong></div>
-      <div class="card stat-card"><span class="lbl">军费</span><strong id="funds-val" class="green">$2,800</strong></div>
-      <div class="card stat-card"><span class="lbl">尸潮</span><strong id="swarm-val" class="red">0</strong></div>
-      <div class="card stat-card"><span class="lbl">击杀</span><strong id="kills-val">0</strong></div>
-      <div class="card stat-card"><span class="lbl">血泊/弹坑</span><strong id="decal-val" class="crimson">0</strong></div>
-      <div class="card stat-card"><span class="lbl">性能</span><strong id="perf-val" class="cyan">60 FPS</strong></div>
+      <div class="card stat-card big"><span class="lbl">累计屠杀</span><strong id="kills-val" class="red">0</strong></div>
+      <div class="card stat-card"><span class="lbl">战功抽卡金</span><strong id="funds-val" class="green">$0</strong></div>
+      <div class="card stat-card"><span class="lbl">全图活尸</span><strong id="swarm-val" class="amber">0</strong></div>
+      <div class="card stat-card"><span class="lbl">摧毁建筑/林木</span><strong id="dest-val" class="orange">0 / 0</strong></div>
+      <div class="card stat-card"><span class="lbl">血海 / 永久尸山</span><strong id="gore-val" class="crimson">0L · 0</strong></div>
+      <div class="card stat-card"><span class="lbl">FPS</span><strong id="perf-val" class="cyan">60</strong></div>
 
       <div class="spacer"></div>
 
-      <div class="card map-switcher">
-        <button class="map-btn active" data-map="city">🏙 480m 9路口城区</button>
-        <button class="map-btn" data-map="bridge">🌉 480m 四向跨海桥</button>
-        <button class="map-btn" data-map="airport">✈️ 480m 国际机场</button>
-      </div>
-
-      <button id="btn-horde" class="act-btn red-btn">🧟 +500 血潮</button>
-      <button id="btn-boss" class="act-btn purple-btn">☠ 32~44m 尸神</button>
+      <button id="btn-follow" class="act-btn blue-btn">🎥 自由视角</button>
+      <button id="btn-speed" class="act-btn dark-btn">⏩ 1x</button>
+      <button id="btn-reseed" class="act-btn amber-btn">🎲 随机新地图</button>
     </div>
 
-    <div id="boss-bar" class="hidden">
-      <div class="boss-head">
-        <span>☠ 44 米四臂末日尸神 FLESH COLOSSUS</span>
-        <strong id="boss-hp-text">100%</strong>
+    <!-- XP / ROGUELIKE LEVEL BAR -->
+    <div id="xp-wrap">
+      <div class="xp-head">
+        <span id="lv-label">军团等级 LV.1</span>
+        <span id="xp-text">再屠杀 120 只触发【肉鸽三选一进化】</span>
       </div>
-      <div class="boss-bg"><div id="boss-fill"></div></div>
+      <div class="xp-bg"><div id="xp-fill"></div></div>
     </div>
 
+    <!-- LIVE RIVAL SLAUGHTER LEADERBOARD (TOP RIGHT) -->
+    <div id="leaderboard" class="card">
+      <div class="lb-title">🏆 限时屠杀排行榜</div>
+      <div id="lb-rows"></div>
+    </div>
+
+    <!-- KILL FEED & COMBO (TOP LEFT) -->
     <div id="feed-list"></div>
-
     <div id="combo-box" class="hidden">
       <div id="combo-num">x0</div>
-      <div id="combo-rank">MULTI KILL</div>
+      <div id="combo-rank">MASSACRE</div>
     </div>
 
+    <!-- BOTTOM AUTONOMOUS ARMY & CARD DRAFT DOCK (ZERO MANUAL CONTROL!) -->
     <div id="bottom-dock">
-      <div id="mode-tip">左键 360° 部署防线或召唤大招 · 右键拖拽旋转视角 · WASD 移动 · 滚轮缩放到 310m 俯瞰全城</div>
-      <div id="tool-bar">
-        <button class="tool-btn" data-tool="wall"><span class="hk">1</span><span class="tn">防爆墙</span><span class="tc">$60</span></button>
-        <button class="tool-btn" data-tool="launchpad"><span class="hk">2</span><span class="tn">弹射板</span><span class="tc">$120</span></button>
-        <button class="tool-btn active" data-tool="grinder"><span class="hk">3</span><span class="tn">绞肉机</span><span class="tc">$180</span></button>
-        <button class="tool-btn" data-tool="gatling"><span class="hk">4</span><span class="tn">防空加特林</span><span class="tc">$220</span></button>
-        <button class="tool-btn" data-tool="tesla"><span class="hk">5</span><span class="tn">特斯拉电塔</span><span class="tc">$320</span></button>
-        <div class="divider"></div>
-        <button class="tool-btn super" data-tool="tank"><span class="hk">Q</span><span class="tn">M1A2坦克</span><span class="tc">$200</span><div class="cd-bar" id="cd-tank"></div></button>
-        <button class="tool-btn super" data-tool="airstrike"><span class="hk">E</span><span class="tn">隐身空袭</span><span class="tc">$180</span><div class="cd-bar" id="cd-airstrike"></div></button>
-        <button class="tool-btn super" data-tool="laser"><span class="hk">R</span><span class="tn">死星激光</span><span class="tc">按住拖烧</span><div class="cd-bar" id="cd-laser"></div></button>
-        <button class="tool-btn super" data-tool="swords"><span class="hk">F</span><span class="tn">万剑天雷</span><span class="tc">$160</span><div class="cd-bar" id="cd-swords"></div></button>
-        <button class="tool-btn super" data-tool="kaiju"><span class="hk">T</span><span class="tn">22m巨兽</span><span class="tc">$380</span><div class="cd-bar" id="cd-kaiju"></div></button>
-        <button class="tool-btn super nuke" data-tool="nuke"><span class="hk">G</span><span class="tn">核弹NUKE</span><span class="tc">$450</span><div class="cd-bar" id="cd-nuke"></div></button>
+      <div id="army-roster" class="card">
+        <span class="army-tag">🤖 全自动出击军团：</span>
+        <span id="roster-list">等待选择初始王牌...</span>
+      </div>
+      <div id="action-row">
+        <button id="btn-draft" class="draft-btn">
+          <span class="dk">SPACE</span>
+          <span class="dt">🃏 抽卡派兵 / 肉鸽进化</span>
+          <span id="draft-cost" class="dc">$350</span>
+        </button>
+        <button id="btn-more-z" class="mini-act">🧟 增投 +600 尸海</button>
+        <button id="btn-spawn-boss" class="mini-act purple">☠ 召唤 44m 尸神</button>
+        <div class="cam-hint">WASD 巡航 1600m 大地图 · 右键旋转 · 滚轮缩放(25~560m) · 零手操纯抽卡看全自动虐杀</div>
       </div>
     </div>
   </div>
 
+  <!-- START / PICK INITIAL APEX SQUAD OVERLAY -->
   <div id="start-overlay" class="overlay">
-    <div class="modal">
-      <div class="badge">V3 · 480m 9路口全城 · 2,400+ GPU 千尸狂潮 · 44m 摩天楼尸神</div>
-      <h1>DEADLOCK CITY DEFENSE 3D</h1>
-      <p id="load-status">正在加载 12 种高精雕刻丧尸 + 3 头 44m 巨型尸王...</p>
+    <div class="modal wide">
+      <div class="badge">V5 · 1,600m × 1,600m 随机可破坏开放世界 · 全自动军团肉鸽屠尸竞赛</div>
+      <h1>APOCALYPSE CRUSADE 3D</h1>
+      <p id="load-status">正在生成 1,600m 起伏随机地形、森林草地、6 座废墟城镇与 3,000+ 丧尸海...</p>
       <div class="load-bar"><div id="load-fill"></div></div>
-      <div class="features">
-        <div>🗺️ <b>480m × 480m 多路口大地图</b><br/>不再是单行道！4 条主干道 + 4 条环城路 = 9 路口 48 栋高楼全城 360° 围攻中央堡垒</div>
-        <div>🧟 <b>2,400+ 同屏 GPU 实例化尸海</b><br/>开局即 650+ 丧尸从 8 个路口狂涌，一键再投 +500，搭配 1,400 血泊 + 800 具持久残肢</div>
-        <div>🧬 <b>12 种雕刻高模丧尸全生态</b><br/>普通/狂奔/断腿爬尸/防化尸/防暴盾特警/毒胖/喷酸尸/跳墙猎手/攻城锤/炸弹狂/翼魔/招魂母体</div>
-        <div>☠ <b>3 头摩天楼级巨型尸王</b><br/>32m 巨刀缝合屠夫(9,490面) · 38m 骨刺巨兽 · 44m 四臂末日尸神（比 12 层大楼还高！）</div>
+
+      <div class="v5-pillars">
+        <div>🗺️ <b>11 倍超大随机世界</b><br/>1,600m×1,600m 随机山丘/城镇/森林/草原，满图 3,000+ 密密麻麻丧尸与 44m 巨型尸王等你主动入侵！</div>
+        <div>🔥 <b>全场景真物理破坏</b><br/>高楼倒塌砸扁尸群 · 树木炸断飞滚 · 地形轰出真 3D 弹坑 · 草地顺风蔓延野火烧死成千丧尸！</div>
+        <div>🃏 <b>零手操·抽卡自动虐杀</b><br/>坦克/F-22/御剑修仙者/喷火战车/22m 巨兽/轨道核弹全自动索敌屠杀，升级肉鸽三选一滚雪球！</div>
+        <div>🏆 <b>3 分钟屠杀锦标赛</b><br/>与全球指挥官实时竞速，在永不干涸的血海与 16,500+ 永久尸山中夺取屠戮冠军！</div>
       </div>
-      <button id="btn-start" class="start-btn" disabled>加载资源中...</button>
+
+      <h3 class="pick-title">选择你的初始王牌军团，立即空降入侵：</h3>
+      <div id="starter-cards" class="card-grid"></div>
     </div>
   </div>
 
-  <div id="gameover-overlay" class="overlay hidden">
-    <div class="modal danger">
-      <h1>☠ 城市防线已沦陷</h1>
-      <p id="go-summary"></p>
-      <button id="btn-restart" class="start-btn">重新部署防线</button>
+  <!-- ROGUELIKE 3-CHOICE CARD DRAFT MODAL -->
+  <div id="draft-overlay" class="overlay hidden">
+    <div class="modal wide draft-modal">
+      <div class="badge gold">ROGUELIKE 肉鸽进化 / 增援抽卡（游戏已自动暂停）</div>
+      <h2 id="draft-title">选择一张战术卡牌 [快捷键 1 / 2 / 3]</h2>
+      <div id="draft-cards" class="card-grid"></div>
+    </div>
+  </div>
+
+  <!-- 3-MINUTE MATCH FINISH / CHAMPIONSHIP RANKING OVERLAY -->
+  <div id="result-overlay" class="overlay hidden">
+    <div class="modal wide result-modal">
+      <div id="res-badge" class="badge gold">🏆 3 分钟限时屠杀竞赛结算</div>
+      <h1 id="res-rank-title">第 1 名 · 末日屠戮冠军！</h1>
+      <div id="res-stats" class="res-grid"></div>
+      <div id="res-lb" class="res-lb"></div>
+      <button id="btn-play-again" class="start-btn">🎲 生成全新随机 1600m 世界 · 再战一局</button>
     </div>
   </div>
 

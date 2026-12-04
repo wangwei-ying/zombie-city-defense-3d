@@ -7,53 +7,79 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { AssetLibrary, ZOMBIE_TYPES, GIB_TYPES } from './assets.js';
 import { SFX } from './sfx.js';
 
-// MASSIVE 480m x 480m 360-DEGREE MULTI-INTERSECTION CITY BATTLEFIELD!
-const MAP_HALF = 235;
-const CITADEL_R = 22;
-
-const TOOLS = {
-  wall:      { kind: 'build', name: '钢筋防爆墙',   cost: 60,  hp: 620, hw: 2.35, hd: 1.4, r: 0,  tip: '在四面大道与十字路口部署混凝土防爆墙（支持 360° 全方向布防）' },
-  launchpad: { kind: 'build', name: '液压弹射板',   cost: 120, hp: 420, hw: 2.2,  hd: 2.2, r: 5,  tip: '把冲来的尸海弹飞撕碎！在跨海四向巨桥上直接弹飞坠入大海！' },
-  grinder:   { kind: 'build', name: '工业绞肉滚筒', cost: 180, hp: 480, hw: 2.6,  hd: 1.6, r: 4.4, tip: '高速带刺钢滚筒，把成百上千丧尸绞成漫天断头残肢与滚滚血雾！' },
-  gatling:   { kind: 'build', name: '防空6管加特林', cost: 220, hp: 440, hw: 2.1,  hd: 2.1, r: 62, tip: '360° 双联6管防空机炮，优先点杀翼魔、喷酸尸、死灵母体与炸弹狂！' },
-  tesla:     { kind: 'build', name: '高压特斯拉电塔', cost: 320, hp: 420, hw: 1.9,  hd: 1.9, r: 48, tip: '释放 9 段高压连锁电弧，成片秒杀高密度尸潮！' },
-  tank:      { kind: 'super', name: '派遣M1A2坦克', cost: 200, cd: 2.2, tip: '从中心堡垒朝点击方向派出 M1A2 坦克全速碾压尸潮并连发 120mm 炮！' },
-  airstrike: { kind: 'super', name: '隐身机导弹',   cost: 180, cd: 1.6, tip: '3 架 F-22 编队超低空掠过 480m 战区，28 枚重磅导弹洗地轰出黑烟弹坑！' },
-  laser:     { kind: 'super', name: '轨道死星激光', cost: 0,   cd: 0.08, tip: '按住左键自由拖烧！高能轨道光束把沿途数百丧尸瞬间气化！' },
-  swords:    { kind: 'super', name: '万剑归宗天雷', cost: 160, cd: 1.2, tip: '降下 40 道天剑雨 + 雷暴轰击，地面与空中翼魔全灭！' },
-  kaiju:     { kind: 'super', name: '空投22m巨兽',  cost: 380, cd: 3.8, tip: '空投 22 米重装军事巨兽迎战 44 米巨型尸王并倾泻重炮火力！' },
-  nuke:      { kind: 'super', name: '战术核弹 NUKE', cost: 450, cd: 4.2, tip: '战术核打击 + 巨型蘑菇云 + 78 米冲击波，瞬间清空整条大街数千尸潮！' },
-};
-
-const BOSS_CATALOG = [
-  { key: 'boss_butcher',  name: '32m 缝合屠夫巨兽 ABOMINATION', hp: 22000, spd: 6.2, r: 9.5,  dmg: 140, reward: 2200 },
-  { key: 'boss_behemoth', name: '38m 骨刺巨兽 BONE BEHEMOTH',    hp: 30000, spd: 6.8, r: 11.0, dmg: 170, reward: 3000 },
-  { key: 'boss_colossus', name: '44m 四臂末日尸神 FLESH COLOSSUS', hp: 42000, spd: 5.4, r: 13.5, dmg: 220, reward: 4500 },
-];
+// ==================== WORLD CONSTANTS: 1,600m x 1,600m (11x LARGER PROCEDURAL WORLD!) ====================
+const WORLD_SPAN = 1600;
+const WORLD_HALF = 800;
+const TERRAIN_SEGS = 160; // 10m per vertex — supports REAL 3D physical blast crater deformation!
+const FIRE_GRID = 80;     // 20m per flammable grass cell (80x80 = 6,400 grass wildfire cells!)
+const FIRE_CELL = WORLD_SPAN / FIRE_GRID;
+const MATCH_SECONDS = 180; // 3-minute timed slaughter championship!
 
 const Z_CAP = {
-  walker: 850, sprinter: 420, crawler: 220, hazmat: 200, riot: 160, boomer: 140,
-  spitter: 120, leaper: 140, ram: 90, bomber: 120, flyer: 140, necro: 50,
+  walker: 1150, sprinter: 520, crawler: 280, hazmat: 240, riot: 200, boomer: 180,
+  spitter: 140, leaper: 180, ram: 110, bomber: 150, flyer: 180, necro: 70,
 };
-
 const Z_SPEC = {
-  walker:   { hp: 80,  spd: 9.2,  r: 0.65, dmg: 22,  rw: 10, y: 0 },
-  sprinter: { hp: 65,  spd: 16.5, r: 0.60, dmg: 30,  rw: 14, y: 0 },
-  crawler:  { hp: 55,  spd: 5.5,  r: 0.60, dmg: 24,  rw: 12, y: 0 },
-  hazmat:   { hp: 165, spd: 8.6,  r: 0.72, dmg: 28,  rw: 20, y: 0 },
-  riot:     { hp: 380, spd: 7.4,  r: 0.85, dmg: 40,  rw: 34, y: 0 },
-  boomer:   { hp: 140, spd: 6.8,  r: 1.05, dmg: 44,  rw: 28, y: 0 },
-  spitter:  { hp: 95,  spd: 8.8,  r: 0.68, dmg: 36,  rw: 30, y: 0 },
-  leaper:   { hp: 125, spd: 13.5, r: 0.75, dmg: 52,  rw: 32, y: 0 },
-  ram:      { hp: 740, spd: 6.2,  r: 1.75, dmg: 165, rw: 75, y: 0 },
-  bomber:   { hp: 95,  spd: 14.2, r: 0.75, dmg: 280, rw: 38, y: 0 },
-  flyer:    { hp: 95,  spd: 15.0, r: 1.05, dmg: 36,  rw: 30, y: 12 },
-  necro:    { hp: 340, spd: 6.4,  r: 0.90, dmg: 35,  rw: 65, y: 0 },
+  walker:   { hp: 75,  spd: 9.5,  r: 0.7,  rw: 10, y: 0 },
+  sprinter: { hp: 60,  spd: 17.5, r: 0.65, rw: 14, y: 0 },
+  crawler:  { hp: 50,  spd: 5.8,  r: 0.65, rw: 12, y: 0 },
+  hazmat:   { hp: 150, spd: 8.8,  r: 0.75, rw: 18, y: 0 },
+  riot:     { hp: 320, spd: 7.5,  r: 0.9,  rw: 28, y: 0 },
+  boomer:   { hp: 120, spd: 7.0,  r: 1.1,  rw: 25, y: 0 },
+  spitter:  { hp: 85,  spd: 9.0,  r: 0.7,  rw: 24, y: 0 },
+  leaper:   { hp: 110, spd: 14.5, r: 0.8,  rw: 26, y: 0 },
+  ram:      { hp: 620, spd: 6.5,  r: 1.8,  rw: 65, y: 0 },
+  bomber:   { hp: 85,  spd: 14.0, r: 0.8,  rw: 32, y: 0 },
+  flyer:    { hp: 85,  spd: 15.5, r: 1.1,  rw: 26, y: 14 },
+  necro:    { hp: 280, spd: 6.8,  r: 0.95, rw: 55, y: 0 },
 };
+const BOSS_CATALOG = [
+  { key: 'boss_butcher',  name: '32m 缝合屠夫巨兽', hp: 18000, spd: 6.5, r: 10.5, rw: 900 },
+  { key: 'boss_behemoth', name: '38m 骨刺巨兽',     hp: 24000, spd: 7.2, r: 12.0, rw: 1200 },
+  { key: 'boss_colossus', name: '44m 四臂末日尸神', hp: 34000, spd: 5.8, r: 14.5, rw: 1800 },
+];
+
+// ==================== STARTER SQUADS & ROGUELIKE CARD POOL ====================
+const STARTER_CARDS = [
+  { id: 'start_tank', icon: '🚜', tag: '重装装甲师', name: 'M1A2 坦克连 (×3)', desc: '空降 3 辆全自动 M1A2 坦克！自动冲锋碾压尸潮、120mm 榴弹炸塌大楼并在地面轰出真 3D 弹坑！', unit: 'tank', count: 3 },
+  { id: 'start_cult', icon: '⚔️', tag: '东方修仙宗门', name: '蜀山御剑剑仙 (×3)', desc: '派出 3 名御剑飞空修仙者！高速穿梭 1600m 尸海，自动降下万剑归宗 + 紫霄天雷 + 焚林天火！', unit: 'cultivator', count: 3 },
+  { id: 'start_flam', icon: '🔥', tag: '炼狱焦土纵火团', name: '凝固汽油喷火车 (×3)', desc: '派出 3 辆重装纵火战车！所到之处瞬间点燃 1600m 草原与森林，物理蔓延千里野火活活烧烤数千丧尸！', unit: 'flamer', count: 3 },
+  { id: 'start_jet',  icon: '✈️', tag: '战略空军中队', name: 'F-22 轰炸编队 (×3)', desc: '3 架隐身战机全图自动扫描最密集尸堆，俯冲地毯式投掷巡航导弹夷平城镇与林海！', unit: 'jet', count: 3 },
+  { id: 'start_kaiju', icon: '🤖', tag: '猎人巨兽计划', name: '22m 机甲巨兽 (×2)', desc: '空投 2 台 22 米重装军事巨兽！一脚踩碎百尸、撞塌高楼，并持续喷射毁灭原子吐息！', unit: 'kaiju', count: 2 },
+  { id: 'start_nuke', icon: '☢️', tag: '末日核打击部', name: '坦克×2 + 轨道核卫星', desc: '2 辆坦克先遣开路 + 激活轨道核打击卫星，自动锁定全图最大尸海定时降下 100m 战术核弹！', unit: 'nuke_combo', count: 1 },
+];
+
+const ROGUE_CARDS = [
+  // Unit reinforcement cards
+  { id: 'add_tank',  rarity: 'rare',   icon: '🚜', tag: '增援卡牌', name: '增派 M1A2 坦克 ×2', desc: '空投 2 辆全自动 M1A2 坦克加入冲锋，碾碎森林与尸海并狂轰高楼！', apply: () => { spawnUnit('tank', 2); } },
+  { id: 'add_cult',  rarity: 'epic',   icon: '⚔️', tag: '增援卡牌', name: '召唤御剑剑仙 ×2', desc: '2 名蜀山剑仙御剑降临，自动索敌释放万剑归宗与紫霄天雷！', apply: () => { spawnUnit('cultivator', 2); } },
+  { id: 'add_jet',   rarity: 'epic',   icon: '✈️', tag: '增援卡牌', name: '增派 F-22 轰炸机 ×2', desc: '2 架隐身轰炸机升空巡航，自动对最大尸堆实施地毯式导弹洗地！', apply: () => { spawnUnit('jet', 2); } },
+  { id: 'add_flam',  rarity: 'rare',   icon: '🔥', tag: '纵火增援', name: '增派炼狱喷火车 ×2', desc: '2 辆凝固汽油喷火战车高速冲锋，瞬间点燃大片草原与森林！', apply: () => { spawnUnit('flamer', 2); } },
+  { id: 'add_kaiju', rarity: 'legend', icon: '🤖', tag: '传说巨兽', name: '空投 22m 机甲巨兽 ×1', desc: '空投 1 台 22 米巨兽踏平废墟大楼，追杀 44m 尸神并喷射原子吐息！', apply: () => { spawnUnit('kaiju', 1); } },
+  { id: 'add_nuke',  rarity: 'legend', icon: '☢️', tag: '传说卫星', name: '轨道核打击卫星 +1', desc: '新增一颗自动核打击卫星，定时锁定全图最密尸群降下巨型核爆！', apply: () => { S.upg.nukeSats++; feed('☢️ 新增一颗自动轨道核打击卫星！', 'danger'); } },
+  // Roguelike synergy mutations
+  { id: 'u_twin',    rarity: 'epic',   icon: '💥', tag: '肉鸽质变', name: '双联重炮 + 爆破扩张', desc: '所有坦克双联齐射、爆炸半径 +35%、地形 3D 弹坑更深，拆楼效率翻倍！', apply: () => { S.upg.tankMulti++; S.upg.blastMul *= 1.32; } },
+  { id: 'u_sword',   rarity: 'epic',   icon: '🌩️', tag: '剑道飞升', name: '万剑归宗 · 九霄天火', desc: '剑仙飞剑雨数量 +60% 且剑气附带焚天烈火，所过之处森林草原全燃！', apply: () => { S.upg.swordPow *= 1.55; S.upg.fireSpread *= 1.3; } },
+  { id: 'u_napalm',  rarity: 'rare',   icon: '🌋', tag: '野火质变', name: '凝固汽油 · 烈风野火', desc: '草地与森林火焰蔓延速度 ×2.0、灼烧伤害 ×2.5，整张地图化为炼狱火海！', apply: () => { S.upg.fireSpread *= 1.9; S.upg.fireDmg *= 2.4; } },
+  { id: 'u_cluster', rarity: 'epic',   icon: '🚀', tag: '空军质变', name: '战机集束燃烧弹舱', desc: 'F-22 每次俯冲投弹量 +60%，炸出漫天血雨并大面积引燃草地建筑！', apply: () => { S.upg.jetBombs += 5; S.upg.blastMul *= 1.15; } },
+  { id: 'u_haste',   rarity: 'rare',   icon: '⚡', tag: '全军超频', name: '全军狂暴超频引擎', desc: '所有自动单位开火频率 +35%、移动与巡航速度 +25%！', apply: () => { S.upg.fireRate *= 1.35; S.upg.unitSpd *= 1.25; } },
+  { id: 'u_chain',   rarity: 'legend', icon: '🩸', tag: '血腥质变', name: '爆浆血瘟连环引爆', desc: '丧尸被击杀时 38% 概率剧烈爆浆自爆，连环炸死周围尸群并狂喷血海！', apply: () => { S.upg.bloodChain = Math.min(0.85, S.upg.bloodChain + 0.38); } },
+  { id: 'u_nukecd',  rarity: 'legend', icon: '☄️', tag: '核平加速', name: '热核装填超频 + 免费核打击', desc: '立刻降下 1 发战术核弹洗地，且所有轨道核卫星装填速度 +45%！', apply: () => { S.upg.nukeCdMul *= 0.65; launchAutoNuke(); } },
+];
+
+const RIVALS_BASE = [
+  { name: '☠ 核平狂魔·老王', rate: 26.5 },
+  { name: '⚔️ 蜀山大剑宗',   rate: 21.0 },
+  { name: '🚜 钢铁洪流装甲师', rate: 17.5 },
+  { name: '🔥 千里焦土纵火犯', rate: 14.5 },
+  { name: '✈️ 隐身幽灵空军', rate: 11.8 },
+  { name: '🤖 太平洋机甲团', rate: 9.0 },
+  { name: '🧟 末日新人指挥官', rate: 6.2 },
+];
 
 const $ = (id) => document.getElementById(id);
 
-// ==================== 1. GRITTY DAYLIGHT-DUSK PBR RENDERER (ZERO LIGHT POLLUTION) ====================
+// ==================== 1. GRITTY DAYLIGHT REALISTIC RENDERER ====================
 const canvas = $('gl-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -61,172 +87,227 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.02;
+renderer.toneMappingExposure = 1.04;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x636c74);
-scene.fog = new THREE.FogExp2(0x5b636b, 0.00145);
+scene.background = new THREE.Color(0x6b7782);
+scene.fog = new THREE.FogExp2(0x64707a, 0.00082);
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.06).texture;
 
-const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.8, 1400);
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 1.0, 2200);
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.15, 0.24, 1.9);
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.16, 0.25, 1.85);
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
 
-const hemi = new THREE.HemisphereLight(0xaabed0, 0x3b352f, 1.08);
+const hemi = new THREE.HemisphereLight(0xb8cde0, 0x3f3a32, 1.08);
 scene.add(hemi);
 
-const sun = new THREE.DirectionalLight(0xfff0d8, 2.55);
-sun.position.set(-110, 165, 85);
+const sun = new THREE.DirectionalLight(0xfff1d8, 2.5);
+sun.position.set(-160, 220, 120);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.camera.near = 20;
-sun.shadow.camera.far = 520;
-sun.shadow.camera.left = -165;
-sun.shadow.camera.right = 165;
-sun.shadow.camera.top = 165;
-sun.shadow.camera.bottom = -165;
-sun.shadow.bias = -0.0005;
+sun.shadow.camera.near = 25;
+sun.shadow.camera.far = 750;
+sun.shadow.camera.left = -220;
+sun.shadow.camera.right = 220;
+sun.shadow.camera.top = 220;
+sun.shadow.camera.bottom = -220;
+sun.shadow.bias = -0.0006;
 scene.add(sun);
 scene.add(sun.target);
 
-const flashLight = new THREE.PointLight(0xff842c, 0, 120, 1.6);
-flashLight.position.set(0, -40, 0);
+const flashLight = new THREE.PointLight(0xff842c, 0, 160, 1.5);
+flashLight.position.set(0, -50, 0);
 scene.add(flashLight);
 
-const mapGroup = new THREE.Group();
+const worldGroup = new THREE.Group();
 const entityGroup = new THREE.Group();
 const fxGroup = new THREE.Group();
 const instGroup = new THREE.Group();
-scene.add(mapGroup, instGroup, entityGroup, fxGroup);
+scene.add(worldGroup, instGroup, entityGroup, fxGroup);
 
-const targetRing = new THREE.Mesh(
-  new THREE.RingGeometry(0.90, 1.0, 44),
-  new THREE.MeshBasicMaterial({ color: 0xffe4b5, side: THREE.DoubleSide, transparent: true, opacity: 0.65, depthWrite: false })
-);
-targetRing.rotation.x = -Math.PI / 2;
-targetRing.position.y = 0.28;
-targetRing.visible = false;
-scene.add(targetRing);
-
-const laserGroup = new THREE.Group();
-const laserOuter = new THREE.Mesh(
-  new THREE.CylinderGeometry(3.2, 3.2, 140, 16, 1, true),
-  new THREE.MeshBasicMaterial({ color: 0xff9636, transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
-);
-laserOuter.position.y = 70;
-const laserCore = new THREE.Mesh(
-  new THREE.CylinderGeometry(1.05, 1.05, 140, 12),
-  new THREE.MeshBasicMaterial({ color: 0xfff6e0, transparent: true, opacity: 0.88, depthWrite: false })
-);
-laserCore.position.y = 70;
-laserGroup.add(laserOuter, laserCore);
-laserGroup.visible = false;
-scene.add(laserGroup);
-
-const decalGeo = new THREE.PlaneGeometry(1, 1);
-decalGeo.rotateX(-Math.PI / 2);
 const sphereGeo = new THREE.SphereGeometry(1, 10, 8);
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 const ringGeo = new THREE.RingGeometry(0.88, 1.0, 36);
 ringGeo.rotateX(-Math.PI / 2);
-const swordGeo = new THREE.BoxGeometry(0.32, 4.8, 0.16);
+const swordGeo = new THREE.BoxGeometry(0.36, 5.4, 0.18);
 
 const assets = new AssetLibrary();
 const sfx = new SFX();
 
-// GPU InstancedMesh registries:
-// - 12 live zombie batches (2,400+ active)
-// - 4 flying gib batches + 4 PERMANENT grounded severed-part batches (3,000 EACH = 12,000 permanent!)
-// - 1 PERMANENT fallen whole-corpse batch (4,500 permanent!) -> 16,500+ NEVER-VANISHING CORPSES!
-// - 1 juicy 3D blood-glob burst fountain batch (2,200 droplets!)
+// ==================== 2. 1,600m PROCEDURAL DEFORMABLE TERRAIN + 2048px BLOOD/ASH CANVAS ====================
+let mapSeed = Math.floor(Math.random() * 99999);
+let terrainGeo = null;
+let terrainMesh = null;
+let terrainBaseH = new Float32Array((TERRAIN_SEGS + 1) * (TERRAIN_SEGS + 1));
+let terrainCrater = new Float32Array((TERRAIN_SEGS + 1) * (TERRAIN_SEGS + 1));
+let terrainGeoDirty = false;
+let terrainNormTimer = 0;
+
+// 2048x2048 Persistent World Surface Texture (Grasslands + Roads + Charred Wildfire Ash + NEVER-DRYING Sea of Blood!)
+const SURF_TEX = 2048;
+const surfCanvas = document.createElement('canvas');
+surfCanvas.width = SURF_TEX; surfCanvas.height = SURF_TEX;
+const surfCtx = surfCanvas.getContext('2d');
+const surfTex = new THREE.CanvasTexture(surfCanvas);
+surfTex.colorSpace = THREE.SRGBColorSpace;
+surfTex.anisotropy = 8;
+let surfDirty = false;
+let surfFlushTimer = 0;
+
+function seededRand(seed) {
+  let s = seed % 2147483647;
+  if (s <= 0) s += 2147483646;
+  return () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
+}
+
+function calcProceduralH(x, z, seed) {
+  // Flat along main cross-highways (|x|<26 or |z|<26), smooth hills & valleys elsewhere!
+  const roadBlend = Math.min(1, Math.max(0, (Math.min(Math.abs(x), Math.abs(z)) - 22) / 36));
+  const ph1 = (seed % 97) * 0.13, ph2 = (seed % 53) * 0.21;
+  const h1 = Math.sin(x * 0.0055 + ph1) * Math.cos(z * 0.0052 - ph2) * 14.0;
+  const h2 = Math.sin((x + z) * 0.009 + ph2) * 6.5;
+  const h3 = Math.cos(x * 0.017 - z * 0.014 + ph1) * 2.5;
+  return Math.max(0, (h1 + h2 + h3 + 8.0) * roadBlend);
+}
+
+function getTerrainH(x, z) {
+  const gx = ((x + WORLD_HALF) / WORLD_SPAN) * TERRAIN_SEGS;
+  const gz = ((z + WORLD_HALF) / WORLD_SPAN) * TERRAIN_SEGS;
+  const ix = Math.max(0, Math.min(TERRAIN_SEGS - 1, Math.floor(gx)));
+  const iz = Math.max(0, Math.min(TERRAIN_SEGS - 1, Math.floor(gz)));
+  const fx = gx - ix, fz = gz - iz;
+  const stride = TERRAIN_SEGS + 1;
+  const i00 = iz * stride + ix;
+  const h00 = terrainBaseH[i00] + terrainCrater[i00];
+  const h10 = terrainBaseH[i00 + 1] + terrainCrater[i00 + 1];
+  const h01 = terrainBaseH[i00 + stride] + terrainCrater[i00 + stride];
+  const h11 = terrainBaseH[i00 + stride + 1] + terrainCrater[i00 + stride + 1];
+  return (h00 * (1 - fx) + h10 * fx) * (1 - fz) + (h01 * (1 - fx) + h11 * fx) * fz;
+}
+
+function paintSurface(wx, wz, worldRadius, kind = 'blood', splashes = 3) {
+  const u = (wx + WORLD_HALF) / WORLD_SPAN;
+  const v = (wz + WORLD_HALF) / WORLD_SPAN;
+  if (u < 0 || u > 1 || v < 0 || v > 1) return;
+  const cx = u * SURF_TEX, cy = v * SURF_TEX;
+  const pxR = Math.max(3, (worldRadius / WORLD_SPAN) * SURF_TEX);
+
+  if (kind === 'blood') {
+    const grad = surfCtx.createRadialGradient(cx, cy, pxR * 0.1, cx, cy, pxR);
+    grad.addColorStop(0.0, 'rgba(72, 2, 5, 0.94)');
+    grad.addColorStop(0.55, 'rgba(132, 6, 10, 0.84)');
+    grad.addColorStop(0.88, 'rgba(155, 10, 14, 0.45)');
+    grad.addColorStop(1.0, 'rgba(110, 4, 8, 0.0)');
+    surfCtx.fillStyle = grad;
+    surfCtx.beginPath(); surfCtx.arc(cx, cy, pxR, 0, Math.PI * 2); surfCtx.fill();
+    for (let i = 0; i < splashes; i++) {
+      const a = Math.random() * Math.PI * 2, d = pxR * (0.35 + Math.random() * 0.95), r = pxR * (0.15 + Math.random() * 0.35);
+      surfCtx.fillStyle = i % 2 === 0 ? 'rgba(105, 4, 8, 0.82)' : 'rgba(148, 8, 12, 0.70)';
+      surfCtx.beginPath(); surfCtx.ellipse(cx + Math.cos(a) * d, cy + Math.sin(a) * d, r * 1.4, r * 0.72, a, 0, Math.PI * 2); surfCtx.fill();
+    }
+  } else {
+    // Charred black wildfire ash / blast crater soot!
+    const grad = surfCtx.createRadialGradient(cx, cy, pxR * 0.15, cx, cy, pxR);
+    grad.addColorStop(0.0, 'rgba(20, 18, 17, 0.92)');
+    grad.addColorStop(0.65, 'rgba(34, 30, 26, 0.72)');
+    grad.addColorStop(1.0, 'rgba(34, 30, 26, 0.0)');
+    surfCtx.fillStyle = grad;
+    surfCtx.beginPath(); surfCtx.arc(cx, cy, pxR, 0, Math.PI * 2); surfCtx.fill();
+  }
+  surfDirty = true;
+}
+
+function deformTerrainCrater(wx, wz, rad, depth) {
+  if (!terrainGeo) return;
+  const pos = terrainGeo.attributes.position;
+  const stride = TERRAIN_SEGS + 1;
+  const minX = Math.max(0, Math.floor(((wx - rad * 1.3 + WORLD_HALF) / WORLD_SPAN) * TERRAIN_SEGS));
+  const maxX = Math.min(TERRAIN_SEGS, Math.ceil(((wx + rad * 1.3 + WORLD_HALF) / WORLD_SPAN) * TERRAIN_SEGS));
+  const minZ = Math.max(0, Math.floor(((wz - rad * 1.3 + WORLD_HALF) / WORLD_SPAN) * TERRAIN_SEGS));
+  const maxZ = Math.min(TERRAIN_SEGS, Math.ceil(((wz + rad * 1.3 + WORLD_HALF) / WORLD_SPAN) * TERRAIN_SEGS));
+
+  for (let iz = minZ; iz <= maxZ; iz++) {
+    const vz = (iz / TERRAIN_SEGS) * WORLD_SPAN - WORLD_HALF;
+    for (let ix = minX; ix <= maxX; ix++) {
+      const vx = (ix / TERRAIN_SEGS) * WORLD_SPAN - WORLD_HALF;
+      const d = Math.hypot(vx - wx, vz - wz);
+      if (d < rad * 1.25) {
+        const idx = iz * stride + ix;
+        const n = d / rad;
+        const delta = n < 1.0 ? -depth * Math.cos(n * Math.PI * 0.5) : depth * 0.22 * (1.25 - n) * 4.0;
+        terrainCrater[idx] = Math.max(-18.0, terrainCrater[idx] + delta);
+        pos.setY(idx, terrainBaseH[idx] + terrainCrater[idx]);
+      }
+    }
+  }
+  terrainGeoDirty = true;
+  paintSurface(wx, wz, rad * 1.25, 'char', 0);
+}
+
+// ==================== 3. FLAMMABLE GRASS WILDFIRE CELLULAR PHYSICS (80x80 GRID!) ====================
+// state: 0=flammable grass, 1=burning, 2=charred, 3=non-flammable road/concrete
+const fireState = new Uint8Array(FIRE_GRID * FIRE_GRID);
+const fireFuel = new Float32Array(FIRE_GRID * FIRE_GRID);
+let activeFireCells = [];
+let windX = 0.7, windZ = 0.4;
+
+function worldToFireCell(wx, wz) {
+  const cx = Math.floor((wx + WORLD_HALF) / FIRE_CELL);
+  const cz = Math.floor((wz + WORLD_HALF) / FIRE_CELL);
+  if (cx < 0 || cx >= FIRE_GRID || cz < 0 || cz >= FIRE_GRID) return -1;
+  return cz * FIRE_GRID + cx;
+}
+
+function igniteGrass(wx, wz, radius = 18) {
+  const steps = Math.max(1, Math.ceil(radius / FIRE_CELL));
+  const c0x = Math.floor((wx + WORLD_HALF) / FIRE_CELL);
+  const c0z = Math.floor((wz + WORLD_HALF) / FIRE_CELL);
+  for (let dz = -steps; dz <= steps; dz++) {
+    for (let dx = -steps; dx <= steps; dx++) {
+      const cx = c0x + dx, cz = c0z + dz;
+      if (cx < 0 || cx >= FIRE_GRID || cz < 0 || cz >= FIRE_GRID) continue;
+      if (Math.hypot(dx * FIRE_CELL, dz * FIRE_CELL) > radius + 8) continue;
+      const idx = cz * FIRE_GRID + cx;
+      if (fireState[idx] === 0 && activeFireCells.length < 480) {
+        fireState[idx] = 1;
+        fireFuel[idx] = 6.0 + Math.random() * 4.0;
+        activeFireCells.push({ idx, cx, cz, spreadT: 0.4 + Math.random() * 0.5 });
+      }
+    }
+  }
+}
+
+// ==================== 4. GPU INSTANCED MESHES (3,500 ZOMBIES + 16,500 CORPSES + TREES + GRASS + FIRE!) ====================
 const zInst = {};
 const flyGibInst = {};
 const permGibInst = {};
 const permGibCount = {};
-let corpseBodyInst = null;
-let corpseBodyCount = 0;
+let corpseBodyInst = null, corpseBodyCount = 0;
 let bloodGlobInst = null;
-const PERM_GIB_CAP = 3000;
-const PERM_BODY_CAP = 4500;
-const BLOOD_GLOB_CAP = 2200;
+let pineInst = null, oakInst = null, grassInst = null, fireConeInst = null, rubbleInst = null;
+const PERM_GIB_CAP = 3000, PERM_BODY_CAP = 4500, BLOOD_GLOB_CAP = 2200;
+const TREE_CAP = 420, GRASS_CAP = 2600, FIRE_VIS_CAP = 650, RUBBLE_CAP = 360;
 const dummy = new THREE.Object3D();
-
-// ==================== PERSISTENT 2048x2048 NEVER-DRYING "SEA OF BLOOD" CANVAS ====================
-const BLOOD_TEX_SIZE = 2048;
-const BLOOD_WORLD_SPAN = 540; // covers -270..+270m
-const bloodCanvas = document.createElement('canvas');
-bloodCanvas.width = BLOOD_TEX_SIZE;
-bloodCanvas.height = BLOOD_TEX_SIZE;
-const bloodCtx = bloodCanvas.getContext('2d');
-const bloodTex = new THREE.CanvasTexture(bloodCanvas);
-bloodTex.colorSpace = THREE.SRGBColorSpace;
-bloodTex.anisotropy = 8;
-let bloodSeaMesh = null;
-let bloodTexDirty = false;
-let bloodFlushTimer = 0;
-const pileHeightMap = new Map(); // 2.5m x 2.5m corpse stacking heightmap!
-
-function clearBloodSea() {
-  bloodCtx.clearRect(0, 0, BLOOD_TEX_SIZE, BLOOD_TEX_SIZE);
-  bloodTex.needsUpdate = true;
-  bloodTexDirty = false;
-  pileHeightMap.clear();
-}
-
-function paintBloodSea(wx, wz, worldRadius, splashes = 3) {
-  if (S.mapId === 'bridge' && !isOnBridgeDeck(wx, wz)) return;
-  const u = (wx + BLOOD_WORLD_SPAN * 0.5) / BLOOD_WORLD_SPAN;
-  const v = (wz + BLOOD_WORLD_SPAN * 0.5) / BLOOD_WORLD_SPAN;
-  if (u < 0 || u > 1 || v < 0 || v > 1) return;
-  const cx = u * BLOOD_TEX_SIZE;
-  const cy = v * BLOOD_TEX_SIZE;
-  const pxR = Math.max(4, (worldRadius / BLOOD_WORLD_SPAN) * BLOOD_TEX_SIZE);
-
-  // Thick glossy dark-venous center + juicy bright arterial crimson outer splash!
-  const grad = bloodCtx.createRadialGradient(cx, cy, pxR * 0.12, cx, cy, pxR);
-  grad.addColorStop(0.0, 'rgba(72, 2, 5, 0.94)');
-  grad.addColorStop(0.55, 'rgba(128, 6, 11, 0.86)');
-  grad.addColorStop(0.85, 'rgba(155, 10, 14, 0.52)');
-  grad.addColorStop(1.0, 'rgba(110, 4, 8, 0.0)');
-  bloodCtx.fillStyle = grad;
-  bloodCtx.beginPath();
-  bloodCtx.arc(cx, cy, pxR, 0, Math.PI * 2);
-  bloodCtx.fill();
-
-  // Organic bursting blood lobes & arterial spray droplets around the main pool
-  for (let i = 0; i < splashes; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const d = pxR * (0.35 + Math.random() * 0.95);
-    const r = pxR * (0.14 + Math.random() * 0.36);
-    const sx = cx + Math.cos(a) * d;
-    const sy = cy + Math.sin(a) * d;
-    bloodCtx.fillStyle = i % 2 === 0 ? 'rgba(110, 4, 8, 0.84)' : 'rgba(148, 8, 12, 0.72)';
-    bloodCtx.beginPath();
-    bloodCtx.ellipse(sx, sy, r * 1.35, r * 0.72, a, 0, Math.PI * 2);
-    bloodCtx.fill();
-  }
-  bloodTexDirty = true;
-}
+const pileHeightMap = new Map();
 
 function getPileY(x, z) {
-  const k = ((x / 2.5) | 0) + ',' + ((z / 2.5) | 0);
+  const k = ((x / 3.0) | 0) + ',' + ((z / 3.0) | 0);
   const h = pileHeightMap.get(k) || 0;
-  pileHeightMap.set(k, Math.min(3.4, h + 0.11));
-  return h;
+  pileHeightMap.set(k, Math.min(3.5, h + 0.12));
+  return getTerrainH(x, z) + h;
 }
 
 function addPermanentGib(type, x, z, rx, ry, rz, s) {
   const im = permGibInst[type];
   if (!im) return;
   const slot = permGibCount[type] % PERM_GIB_CAP;
-  const py = getPileY(x, z) + 0.14;
-  dummy.position.set(x, py, z);
+  dummy.position.set(x, getPileY(x, z) + 0.16, z);
   dummy.rotation.set(rx, ry, rz);
   dummy.scale.setScalar(s);
   dummy.updateMatrix();
@@ -234,16 +315,14 @@ function addPermanentGib(type, x, z, rx, ry, rz, s) {
   permGibCount[type]++;
   im.count = Math.min(PERM_GIB_CAP, permGibCount[type]);
   im.instanceMatrix.needsUpdate = true;
-  S.permCorpseTotal++;
+  S.permCorpses++;
 }
 
 function addPermanentCorpseBody(x, z, rotY) {
   if (!corpseBodyInst) return;
-  if (S.mapId === 'bridge' && !isOnBridgeDeck(x, z)) return;
   const slot = corpseBodyCount % PERM_BODY_CAP;
-  const py = getPileY(x, z) + 0.22;
   const faceDown = Math.random() < 0.5;
-  dummy.position.set(x, py, z);
+  dummy.position.set(x, getPileY(x, z) + 0.24, z);
   dummy.rotation.set(faceDown ? Math.PI * 0.48 : -Math.PI * 0.48, rotY + (Math.random() - 0.5) * 1.4, (Math.random() - 0.5) * 0.35);
   dummy.scale.set(1.0, 0.88, 1.0);
   dummy.updateMatrix();
@@ -251,95 +330,86 @@ function addPermanentCorpseBody(x, z, rotY) {
   corpseBodyCount++;
   corpseBodyInst.count = Math.min(PERM_BODY_CAP, corpseBodyCount);
   corpseBodyInst.instanceMatrix.needsUpdate = true;
-  S.permCorpseTotal++;
+  S.permCorpses++;
 }
 
 function initInstancedMeshes() {
   for (const t of ZOMBIE_TYPES) {
     const im = new THREE.InstancedMesh(assets.instGeos['z_' + t], assets.mats.instancedZombie, Z_CAP[t]);
-    im.castShadow = true;
-    im.receiveShadow = true;
-    im.frustumCulled = false;
-    im.count = 0;
+    im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false; im.count = 0;
     instGroup.add(im);
     zInst[t] = im;
   }
   for (const g of GIB_TYPES) {
     const fly = new THREE.InstancedMesh(assets.instGeos[g], assets.mats.instancedGib, 360);
-    fly.castShadow = false; fly.receiveShadow = true; fly.frustumCulled = false; fly.count = 0;
-    instGroup.add(fly);
-    flyGibInst[g] = fly;
+    fly.frustumCulled = false; fly.count = 0; instGroup.add(fly); flyGibInst[g] = fly;
 
     const perm = new THREE.InstancedMesh(assets.instGeos[g], assets.mats.instancedGib, PERM_GIB_CAP);
-    perm.castShadow = false; perm.receiveShadow = true; perm.frustumCulled = false; perm.count = 0;
-    instGroup.add(perm);
-    permGibInst[g] = perm;
-    permGibCount[g] = 0;
+    perm.receiveShadow = true; perm.frustumCulled = false; perm.count = 0; instGroup.add(perm);
+    permGibInst[g] = perm; permGibCount[g] = 0;
   }
 
-  // Permanent blood-soaked whole zombie corpses piling up on the battlefield!
   const corpseMat = assets.mats.instancedZombie.clone();
-  corpseMat.color = new THREE.Color(0x6e282c); // soaked in dark crimson blood
-  corpseMat.roughness = 0.24;
+  corpseMat.color = new THREE.Color(0x6e282c); corpseMat.roughness = 0.24;
   corpseBodyInst = new THREE.InstancedMesh(assets.instGeos.z_walker, corpseMat, PERM_BODY_CAP);
-  corpseBodyInst.castShadow = false;
-  corpseBodyInst.receiveShadow = true;
-  corpseBodyInst.frustumCulled = false;
-  corpseBodyInst.count = 0;
+  corpseBodyInst.receiveShadow = true; corpseBodyInst.frustumCulled = false; corpseBodyInst.count = 0;
   instGroup.add(corpseBodyInst);
 
-  // Juicy high-pressure 3D wet blood globs & flying crimson ribbons (2,200 capacity!)
-  const globGeo = new THREE.SphereGeometry(0.24, 7, 5);
-  const globMat = new THREE.MeshStandardMaterial({
-    color: 0x8c0408, roughness: 0.06, metalness: 0.12, envMapIntensity: 1.7,
-  });
-  bloodGlobInst = new THREE.InstancedMesh(globGeo, globMat, BLOOD_GLOB_CAP);
-  bloodGlobInst.castShadow = false;
-  bloodGlobInst.receiveShadow = false;
-  bloodGlobInst.frustumCulled = false;
-  bloodGlobInst.count = 0;
-  instGroup.add(bloodGlobInst);
+  bloodGlobInst = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.28, 7, 5),
+    new THREE.MeshStandardMaterial({ color: 0x8c0408, roughness: 0.06, metalness: 0.12, envMapIntensity: 1.6 }),
+    BLOOD_GLOB_CAP
+  );
+  bloodGlobInst.frustumCulled = false; bloodGlobInst.count = 0; instGroup.add(bloodGlobInst);
 
-  // Glossy wet persistent 2048x2048 Sea-of-Blood floor overlay (NEVER DRIES!)
-  const seaNorm = assets.tex.flesh_normal ? assets.tex.flesh_normal.clone() : null;
-  if (seaNorm) { seaNorm.wrapS = THREE.RepeatWrapping; seaNorm.wrapT = THREE.RepeatWrapping; seaNorm.repeat.set(52, 52); seaNorm.needsUpdate = true; }
-  const seaMat = new THREE.MeshStandardMaterial({
-    map: bloodTex,
-    normalMap: seaNorm,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    roughness: 0.06,
-    metalness: 0.15,
-    envMapIntensity: 1.85,
-    transparent: true,
-    depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-  });
-  bloodSeaMesh = new THREE.Mesh(new THREE.PlaneGeometry(BLOOD_WORLD_SPAN, BLOOD_WORLD_SPAN), seaMat);
-  bloodSeaMesh.rotation.x = -Math.PI / 2;
-  bloodSeaMesh.position.y = 0.08;
-  bloodSeaMesh.receiveShadow = true;
-  instGroup.add(bloodSeaMesh);
+  pineInst = new THREE.InstancedMesh(assets.instGeos.tree_pine, assets.mats.instancedNature, TREE_CAP);
+  pineInst.castShadow = true; pineInst.receiveShadow = true; pineInst.frustumCulled = false; pineInst.count = 0;
+  instGroup.add(pineInst);
+
+  oakInst = new THREE.InstancedMesh(assets.instGeos.tree_oak, assets.mats.instancedNature, TREE_CAP);
+  oakInst.castShadow = true; oakInst.receiveShadow = true; oakInst.frustumCulled = false; oakInst.count = 0;
+  instGroup.add(oakInst);
+
+  grassInst = new THREE.InstancedMesh(assets.instGeos.grass_tuft, assets.mats.instancedNature, GRASS_CAP);
+  grassInst.receiveShadow = true; grassInst.frustumCulled = false; grassInst.count = 0;
+  instGroup.add(grassInst);
+
+  // Wildfire roaring 3D flame plumes
+  const fGeo = new THREE.ConeGeometry(2.6, 8.5, 6);
+  fGeo.translate(0, 4.25, 0);
+  fireConeInst = new THREE.InstancedMesh(
+    fGeo,
+    new THREE.MeshBasicMaterial({ color: 0xff5a12, transparent: true, opacity: 0.85, depthWrite: false }),
+    FIRE_VIS_CAP
+  );
+  fireConeInst.frustumCulled = false; fireConeInst.count = 0; instGroup.add(fireConeInst);
+
+  // Flying concrete rubble chunks from collapsing skyscrapers!
+  rubbleInst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1.6, 1.2, 1.4),
+    assets.mats.concrete,
+    RUBBLE_CAP
+  );
+  rubbleInst.castShadow = true; rubbleInst.frustumCulled = false; rubbleInst.count = 0;
+  instGroup.add(rubbleInst);
 }
 
-// ==================== 2. GAME STATE & SPATIAL HASH GRID ====================
+// ==================== 5. GAME STATE & SPATIAL HASH ====================
 const S = {
-  running: false, over: false, elapsed: 0,
-  mapId: 'city', tool: 'grinder',
-  funds: 5500, gateHp: 2600, gateMax: 2600, wave: 1, waveT: 16, kills: 0, combo: 0, comboT: 0,
-  bossCycle: 0, bloodLiters: 0, permCorpseTotal: 0,
-  cd: { tank: 0, airstrike: 0, laser: 0, swords: 0, kaiju: 0, nuke: 0 },
-  camTx: 0, camTz: 0, camYaw: 0.42, camPitch: 0.72, camDist: 128, camShake: 0,
-  aimX: 0, aimZ: -45, leftHold: false, rightDrag: false, lastM: { x: 0, y: 0 },
-  keys: new Set(),
-  nukeFlash: 0, bloodVig: 0, flashLife: 0,
-  zombies: [], bosses: [], defs: [], fuelTanks: [], tanks: [], jets: [], missiles: [], shells: [],
-  acidGlobs: [], nukes: [], mushrooms: [], rings: [], bolts: [], rains: [], mechs: [], fireballs: [],
-  bloodGlobs: [], bloodPops: [], smokePuffs: [], gibs: [], decals: [], acidPools: [], burningWrecks: [],
+  running: false, paused: false, finished: false, timeLeft: MATCH_SECONDS, elapsed: 0, simSpeed: 1,
+  kills: 0, funds: 150, draftCost: 350, level: 1, xp: 0, xpNext: 120,
+  bloodLiters: 0, permCorpses: 0, destroyedBlds: 0, destroyedTrees: 0,
+  combo: 0, comboT: 0, nukeFlash: 0, bloodVig: 0, flashLife: 0,
+  camTx: 0, camTz: 0, camYaw: 0.55, camPitch: 0.68, camDist: 165, camShake: 0,
+  followIdx: -1, rightDrag: false, lastM: { x: 0, y: 0 }, keys: new Set(),
+  upg: { tankMulti: 1, blastMul: 1.0, swordPow: 1.0, fireSpread: 1.0, fireDmg: 1.0, jetBombs: 8, fireRate: 1.0, unitSpd: 1.0, bloodChain: 0.0, nukeSats: 0, nukeCdMul: 1.0, nukeTimer: 5.0 },
+  rivals: [],
+  units: [], zombies: [], bosses: [], buildings: [], trees: [], grassTufts: [], fuelTanks: [],
+  shells: [], missiles: [], rains: [], nukes: [], mushrooms: [], fireballs: [], rings: [], bolts: [],
+  smokePuffs: [], bloodGlobs: [], bloodPops: [], gibs: [], rubble: [],
 };
 
-// Ultra-fast Spatial Hash Grid (12m cells) for 2,400+ zombies at 60 FPS!
-const CELL = 12;
+const CELL = 20;
 let zGrid = new Map();
 function rebuildGrid() {
   zGrid = new Map();
@@ -352,7 +422,6 @@ function rebuildGrid() {
     arr.push(zb);
   }
 }
-
 function queryGrid(cx, cz, rad, cb) {
   const minX = ((cx - rad) / CELL) | 0, maxX = ((cx + rad) / CELL) | 0;
   const minZ = ((cz - rad) / CELL) | 0, maxZ = ((cz + rad) / CELL) | 0;
@@ -365,6 +434,30 @@ function queryGrid(cx, cz, rad, cb) {
   }
 }
 
+function findDensestTarget(fromX, fromZ, maxDist = 1600) {
+  // Sample 16 random live zombies or bosses and pick the cluster with highest nearby density!
+  let bestX = (Math.random() - 0.5) * 600, bestZ = (Math.random() - 0.5) * 600, bestScore = -1;
+  for (const b of S.bosses) {
+    const d = Math.hypot(b.x - fromX, b.z - fromZ);
+    if (d < maxDist) {
+      const sc = 40 - d * 0.03;
+      if (sc > bestScore) { bestScore = sc; bestX = b.x; bestZ = b.z; }
+    }
+  }
+  const n = S.zombies.length;
+  for (let k = 0; k < Math.min(18, n); k++) {
+    const zb = S.zombies[(Math.random() * n) | 0];
+    if (!zb || zb.dead) continue;
+    const d = Math.hypot(zb.x - fromX, zb.z - fromZ);
+    if (d > maxDist) continue;
+    const cellArr = zGrid.get(((zb.x / CELL) | 0) + ',' + ((zb.z / CELL) | 0));
+    const density = cellArr ? cellArr.length : 1;
+    const sc = density * 2.2 - d * 0.045;
+    if (sc > bestScore) { bestScore = sc; bestX = zb.x; bestZ = zb.z; }
+  }
+  return { x: bestX, z: bestZ };
+}
+
 function feed(txt, cls = '') {
   const d = document.createElement('div');
   d.className = 'feed-msg ' + cls;
@@ -373,738 +466,634 @@ function feed(txt, cls = '') {
   while ($('feed-list').children.length > 4) $('feed-list').removeChild($('feed-list').lastChild);
 }
 
-let popTimer = null;
+let popT = null;
 function addKills(n) {
   if (n <= 0) return;
-  S.kills += n; S.combo += n; S.comboT = 3.6;
+  S.kills += n; S.xp += n; S.combo += n; S.comboT = 3.5;
   $('combo-box').classList.remove('hidden');
   $('combo-num').textContent = 'x' + S.combo;
   $('combo-num').classList.add('pop');
-  clearTimeout(popTimer);
-  popTimer = setTimeout(() => $('combo-num').classList.remove('pop'), 90);
-  $('combo-rank').textContent = S.combo >= 1200 ? '☢️ APOCALYPSE GOD!!' : S.combo >= 500 ? '🩸 EXTINCTION!!' : S.combo >= 180 ? '🔥 MASSACRE!!' : S.combo >= 40 ? '💥 BRUTAL!' : 'MULTI KILL';
+  clearTimeout(popT); popT = setTimeout(() => $('combo-num').classList.remove('pop'), 85);
+  $('combo-rank').textContent = S.combo >= 1500 ? '☢️ WORLD ENDER!!' : S.combo >= 600 ? '🩸 EXTINCTION!!' : S.combo >= 200 ? '🔥 MASSACRE!!' : 'SLAUGHTER';
+
+  if (S.xp >= S.xpNext && !S.paused && !S.finished) {
+    S.xp -= S.xpNext;
+    S.level++;
+    S.xpNext = Math.floor(120 + S.level * 95 + S.level * S.level * 12);
+    openRoguelikeDraft(`🎉 军团升级 LV.${S.level}！三选一肉鸽强化 [按 1 / 2 / 3]`);
+  }
 }
 
-function triggerFlash(x, y, z, hex, intensity = 32, dur = 0.22) {
-  flashLight.position.set(x, y, z);
-  flashLight.color.setHex(hex);
-  flashLight.intensity = intensity;
+function triggerFlash(x, y, z, hex, intensity = 38, dur = 0.22) {
+  flashLight.position.set(x, y, z); flashLight.color.setHex(hex); flashLight.intensity = intensity;
   S.flashLife = Math.max(S.flashLife, dur);
 }
 
-// ==================== 3. SEA OF BLOOD, JUICY "爆浆" POPS & PERMANENT CORPSES ====================
-function spawnDecal(x, z, size, type = 'blood') {
-  if (type === 'blood') {
-    // Paint directly onto the NEVER-DRYING 2048x2048 Sea-of-Blood texture!
-    paintBloodSea(x, z, size * 0.95, 4);
-    S.bloodLiters += size * 1.4;
-    return;
+// ==================== 6. PROCEDURAL 1,600m WORLD GENERATION (TERRAIN + TOWNS + FORESTS + GRASS + 3,000 ZOMBIES) ====================
+function clearGroup(g) { while (g.children.length) g.remove(g.children[0]); }
+
+function generateRandomWorld(seed) {
+  mapSeed = seed;
+  const rnd = seededRand(seed);
+  windX = (rnd() - 0.5) * 1.4;
+  windZ = (rnd() - 0.5) * 1.4;
+  if (Math.hypot(windX, windZ) < 0.3) { windX = 0.8; windZ = 0.4; }
+
+  clearGroup(worldGroup); clearGroup(entityGroup); clearGroup(fxGroup);
+  S.units = []; S.zombies = []; S.bosses = []; S.buildings = []; S.trees = []; S.grassTufts = []; S.fuelTanks = [];
+  S.shells = []; S.missiles = []; S.rains = []; S.nukes = []; S.mushrooms = []; S.fireballs = []; S.rings = [];
+  S.bolts = []; S.smokePuffs = []; S.bloodGlobs = []; S.bloodPops = []; S.gibs = []; S.rubble = [];
+  activeFireCells = []; pileHeightMap.clear();
+  for (const t of ZOMBIE_TYPES) zInst[t].count = 0;
+  for (const g of GIB_TYPES) { flyGibInst[g].count = 0; permGibInst[g].count = 0; permGibCount[g] = 0; }
+  corpseBodyInst.count = 0; corpseBodyCount = 0;
+  bloodGlobInst.count = 0; fireConeInst.count = 0; rubbleInst.count = 0;
+
+  // 1. Build 1,600m x 1,600m Deformable 3D Terrain Mesh
+  terrainGeo = new THREE.PlaneGeometry(WORLD_SPAN, WORLD_SPAN, TERRAIN_SEGS, TERRAIN_SEGS);
+  terrainGeo.rotateX(-Math.PI / 2);
+  const pos = terrainGeo.attributes.position;
+  terrainBaseH.fill(0); terrainCrater.fill(0);
+  for (let i = 0; i < pos.count; i++) {
+    const h = calcProceduralH(pos.getX(i), pos.getZ(i), seed);
+    terrainBaseH[i] = h;
+    pos.setY(i, h);
   }
-  if (S.decals.length >= 420) {
-    const old = S.decals.shift();
-    fxGroup.remove(old);
+  terrainGeo.computeVertexNormals();
+
+  // Paint procedural 2048px base ground: wild olive/green prairies, dry hills, cross-highways, concrete town pads!
+  surfCtx.fillStyle = '#485935';
+  surfCtx.fillRect(0, 0, SURF_TEX, SURF_TEX);
+  for (let i = 0; i < 420; i++) {
+    const px = rnd() * SURF_TEX, py = rnd() * SURF_TEX, r = 30 + rnd() * 140;
+    surfCtx.fillStyle = i % 3 === 0 ? 'rgba(92, 98, 52, 0.25)' : i % 3 === 1 ? 'rgba(52, 74, 38, 0.28)' : 'rgba(84, 72, 52, 0.22)';
+    surfCtx.beginPath(); surfCtx.arc(px, py, r, 0, Math.PI * 2); surfCtx.fill();
   }
-  const m = new THREE.Mesh(decalGeo, assets.mats.craterDecal);
-  m.receiveShadow = true;
-  m.position.set(x, 0.06 + (S.decals.length % 20) * 0.002, z);
-  m.rotation.y = Math.random() * Math.PI * 2;
-  m.scale.set(size * (0.85 + Math.random() * 0.35), 1, size * (0.85 + Math.random() * 0.35));
-  fxGroup.add(m);
-  S.decals.push(m);
+  // Cross highways (asphalt gray + faded yellow centerlines)
+  const hwW = (44 / WORLD_SPAN) * SURF_TEX;
+  surfCtx.fillStyle = '#3d4247';
+  surfCtx.fillRect(SURF_TEX * 0.5 - hwW * 0.5, 0, hwW, SURF_TEX);
+  surfCtx.fillRect(0, SURF_TEX * 0.5 - hwW * 0.5, SURF_TEX, hwW);
+  surfCtx.strokeStyle = '#c49628'; surfCtx.lineWidth = 3;
+  surfCtx.beginPath(); surfCtx.moveTo(SURF_TEX * 0.5, 0); surfCtx.lineTo(SURF_TEX * 0.5, SURF_TEX);
+  surfCtx.moveTo(0, SURF_TEX * 0.5); surfCtx.lineTo(SURF_TEX, SURF_TEX * 0.5); surfCtx.stroke();
+
+  // Initialize 80x80 flammable grass wildfire grid
+  for (let cz = 0; cz < FIRE_GRID; cz++) {
+    const wz = (cz + 0.5) * FIRE_CELL - WORLD_HALF;
+    for (let cx = 0; cx < FIRE_GRID; cx++) {
+      const wx = (cx + 0.5) * FIRE_CELL - WORLD_HALF;
+      const idx = cz * FIRE_GRID + cx;
+      const onRoad = Math.abs(wx) < 24 || Math.abs(wz) < 24;
+      fireState[idx] = onRoad ? 3 : 0;
+      fireFuel[idx] = onRoad ? 0 : 1.0;
+    }
+  }
+
+  // 2. Generate 6 Random Urban Towns (110+ DESTRUCTIBLE High-Rise Buildings!) + 16 Exploding Fuel Tanks
+  const townCenters = [
+    [0, 0],
+    [(rnd() - 0.5) * 400 - 340, (rnd() - 0.5) * 400 - 300],
+    [(rnd() - 0.5) * 400 + 340, (rnd() - 0.5) * 400 - 300],
+    [(rnd() - 0.5) * 400 - 340, (rnd() - 0.5) * 400 + 300],
+    [(rnd() - 0.5) * 400 + 340, (rnd() - 0.5) * 400 + 300],
+    [(rnd() - 0.5) * 900, (rnd() - 0.5) * 900],
+  ];
+  for (const [tcx, tcz] of townCenters) {
+    // Concrete town slab on surface canvas
+    const u = (tcx + WORLD_HALF) / WORLD_SPAN * SURF_TEX;
+    const v = (tcz + WORLD_HALF) / WORLD_SPAN * SURF_TEX;
+    surfCtx.fillStyle = 'rgba(72, 76, 80, 0.78)';
+    surfCtx.fillRect(u - 110, v - 110, 220, 220);
+
+    for (let k = 0; k < 18; k++) {
+      const bx = tcx + (rnd() - 0.5) * 210;
+      const bz = tcz + (rnd() - 0.5) * 210;
+      if (Math.abs(bx) < 34 || Math.abs(bz) < 34 || Math.abs(bx) > WORLD_HALF - 45 || Math.abs(bz) > WORLD_HALF - 45) continue;
+      let overlap = false;
+      for (const b of S.buildings) if (Math.hypot(b.x - bx, b.z - bz) < 28) { overlap = true; break; }
+      if (overlap) continue;
+      const by = getTerrainH(bx, bz);
+      const bMesh = assets.cloneModel('city_building');
+      const hs = 0.75 + rnd() * 1.15;
+      bMesh.position.set(bx, by - 1.5, bz);
+      bMesh.scale.set(1.15, hs, 1.15);
+      bMesh.rotation.y = Math.floor(rnd() * 4) * (Math.PI * 0.5);
+      worldGroup.add(bMesh);
+      S.buildings.push({
+        mesh: bMesh, x: bx, z: bz, baseY: by - 1.5, h: 30 * hs, r: 12,
+        hp: 420, maxHp: 420, collapsing: false, collapseT: 0, tiltX: (rnd() - 0.5) * 0.9, tiltZ: (rnd() - 0.5) * 0.9, dead: false,
+      });
+      const fIdx = worldToFireCell(bx, bz);
+      if (fIdx >= 0) fireState[fIdx] = 3;
+    }
+
+    // 2-3 Exploding Aviation Fuel Tanks per town!
+    for (let f = 0; f < 3; f++) {
+      const fx = tcx + (rnd() - 0.5) * 180, fz = tcz + (rnd() - 0.5) * 180;
+      if (Math.abs(fx) < 28 || Math.abs(fz) < 28) continue;
+      const ft = assets.cloneModel('fuel_tank');
+      ft.position.set(fx, getTerrainH(fx, fz), fz);
+      worldGroup.add(ft);
+      S.fuelTanks.push({ mesh: ft, x: fx, z: fz, hp: 90, alive: true });
+    }
+  }
+
+  // 3. Generate 560+ Destructible Forest Trees (Pine & Oak clusters across hills & valleys!)
+  for (let i = 0; i < 560; i++) {
+    const tx = (rnd() - 0.5) * (WORLD_SPAN - 90);
+    const tz = (rnd() - 0.5) * (WORLD_SPAN - 90);
+    if (Math.abs(tx) < 28 || Math.abs(tz) < 28) continue;
+    let blocked = false;
+    for (const b of S.buildings) if (Math.hypot(b.x - tx, b.z - tz) < 18) { blocked = true; break; }
+    if (blocked) continue;
+    const type = rnd() < 0.55 ? 'pine' : 'oak';
+    S.trees.push({
+      type, x: tx, z: tz, y: getTerrainH(tx, tz) - 0.3, s: 0.9 + rnd() * 0.85,
+      rotY: rnd() * Math.PI * 2, hp: 55, state: 'stand',
+      vx: 0, vy: 0, vz: 0, fallAng: 0, fallDir: rnd() * Math.PI * 2, burning: false, burnT: 0,
+    });
+  }
+
+  // 4. Generate 2,400 Flammable 3D Grass Tufts across the prairies!
+  for (let i = 0; i < 2400; i++) {
+    const gx = (rnd() - 0.5) * (WORLD_SPAN - 60);
+    const gz = (rnd() - 0.5) * (WORLD_SPAN - 60);
+    const fIdx = worldToFireCell(gx, gz);
+    if (fIdx < 0 || fireState[fIdx] !== 0) continue;
+    S.grassTufts.push({ x: gx, z: gz, y: getTerrainH(gx, gz) - 0.1, s: 1.1 + rnd() * 1.3, rotY: rnd() * 6.28, cell: fIdx, alive: true });
+  }
+
+  surfTex.needsUpdate = true;
+  const terrainMat = new THREE.MeshStandardMaterial({
+    map: surfTex,
+    normalMap: assets.tex.asphalt_normal,
+    normalScale: new THREE.Vector2(0.7, 0.7),
+    roughness: 0.72,
+    metalness: 0.06,
+    envMapIntensity: 0.75,
+  });
+  terrainMesh = new THREE.Mesh(terrainGeo, terrainMat);
+  terrainMesh.receiveShadow = true;
+  worldGroup.add(terrainMesh);
+
+  // 5. PACK THE ENTIRE 1,600m WORLD WITH 3,100+ DENSE ZOMBIES + 6 COLOSSAL 32m-44m BOSSES!
+  populateHorde(3100, true);
+  for (let b = 0; b < 6; b++) {
+    const spec = BOSS_CATALOG[b % BOSS_CATALOG.length];
+    const [tcx, tcz] = townCenters[b % townCenters.length];
+    const bx = tcx + (rnd() - 0.5) * 140 + (b === 0 ? 110 : 0);
+    const bz = tcz + (rnd() - 0.5) * 140 + (b === 0 ? -90 : 0);
+    spawnBossAt(spec, bx, bz);
+  }
+  S.followIdx = -1;
+  S.camTx = 0; S.camTz = 0;
+  syncNatureInstanced();
+  // Immediately render all 3,100+ spawned zombies so the start screen backdrop is packed with hordes!
+  const initCounts = {};
+  for (const t of ZOMBIE_TYPES) initCounts[t] = 0;
+  for (const zb of S.zombies) {
+    const idx = initCounts[zb.type];
+    if (idx < Z_CAP[zb.type]) {
+      dummy.position.set(zb.x, zb.y, zb.z);
+      dummy.rotation.set(0, zb.rotY, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      zInst[zb.type].setMatrixAt(idx, dummy.matrix);
+      initCounts[zb.type] = idx + 1;
+    }
+  }
+  for (const t of ZOMBIE_TYPES) { zInst[t].count = initCounts[t]; zInst[t].instanceMatrix.needsUpdate = true; }
 }
 
-function spawnAcidPool(x, z, r = 5.6, dur = 6.5) {
-  const m = new THREE.Mesh(decalGeo, assets.mats.acidDecal);
-  m.position.set(x, 0.11, z);
-  m.rotation.y = Math.random() * Math.PI * 2;
-  m.scale.set(r * 2, 1, r * 2);
-  fxGroup.add(m);
-  S.acidPools.push({ mesh: m, x, z, r, life: dur });
+function populateHorde(count, everywhere = true) {
+  const weights = [
+    ['walker', 0.34], ['sprinter', 0.16], ['crawler', 0.08], ['hazmat', 0.08],
+    ['riot', 0.06], ['boomer', 0.06], ['spitter', 0.04], ['leaper', 0.05],
+    ['ram', 0.03], ['bomber', 0.04], ['flyer', 0.04], ['necro', 0.02],
+  ];
+  // Create dense megaclusters across cities & plains so it truly looks packed with zombies!
+  const clusters = [];
+  for (let c = 0; c < 18; c++) {
+    const r = everywhere ? (90 + Math.random() * 640) : (260 + Math.random() * 480);
+    const a = Math.random() * Math.PI * 2;
+    clusters.push([Math.cos(a) * r, Math.sin(a) * r]);
+  }
+  for (const [type, w] of weights) {
+    const n = Math.floor(count * w);
+    for (let i = 0; i < n; i++) {
+      if (S.zombies.length >= 3400) return;
+      const cl = clusters[i % clusters.length];
+      const zx = Math.max(-WORLD_HALF + 20, Math.min(WORLD_HALF - 20, cl[0] + (Math.random() - 0.5) * 140));
+      const zz = Math.max(-WORLD_HALF + 20, Math.min(WORLD_HALF - 20, cl[1] + (Math.random() - 0.5) * 140));
+      const sp = Z_SPEC[type];
+      S.zombies.push({
+        type, x: zx, y: getTerrainH(zx, zz) + sp.y, z: zz,
+        hp: sp.hp, spd: sp.spd * (0.85 + Math.random() * 0.3), r: sp.r, rw: sp.rw,
+        rotY: Math.random() * 6.28, dead: false, burning: 0, ph: Math.random() * 6.28,
+      });
+    }
+  }
 }
 
-function spawnSmoke(x, y, z, scale = 5.5, isBloodMist = false, life = 1.9) {
-  if (S.smokePuffs.length >= 180) {
-    const old = S.smokePuffs.shift();
-    fxGroup.remove(old.mesh);
-    old.mat.dispose();
+function spawnBossAt(spec, bx, bz) {
+  const m = assets.cloneModel(spec.key);
+  m.position.set(bx, getTerrainH(bx, bz), bz);
+  entityGroup.add(m);
+  S.bosses.push({ ...spec, mesh: m, x: bx, z: bz, maxHp: spec.hp, stepT: 0 });
+}
+
+// ==================== 7. DESTRUCTION, EXPLOSIONS & JUICY BLOOD SEA ====================
+function spawnSmoke(x, y, z, scale = 7, isBloodMist = false, life = 2.0) {
+  if (S.smokePuffs.length >= 190) {
+    const old = S.smokePuffs.shift(); fxGroup.remove(old.mesh); old.mat.dispose();
   }
   const mat = (isBloodMist ? assets.mats.bloodMist : assets.mats.smokeDark).clone();
   const sp = new THREE.Sprite(mat);
-  sp.position.set(x, y, z);
-  sp.scale.setScalar(scale * 0.45);
+  sp.position.set(x, y, z); sp.scale.setScalar(scale * 0.45);
   fxGroup.add(sp);
   S.smokePuffs.push({
     mesh: sp, mat, maxS: scale, life, maxL: life,
-    vx: (Math.random() - 0.5) * (isBloodMist ? 7.5 : 3.2),
-    vy: isBloodMist ? (2.8 + Math.random() * 3.8) : (5.0 + Math.random() * 4.5),
-    vz: (Math.random() - 0.5) * (isBloodMist ? 7.5 : 3.2),
-    baseOp: isBloodMist ? 0.88 : 0.68,
+    vx: (Math.random() - 0.5) * (isBloodMist ? 7.5 : 4.0) + windX * 3.5,
+    vy: isBloodMist ? (3.0 + Math.random() * 4.0) : (6.0 + Math.random() * 5.0),
+    vz: (Math.random() - 0.5) * (isBloodMist ? 7.5 : 4.0) + windZ * 3.5,
+    baseOp: isBloodMist ? 0.88 : 0.72,
   });
 }
 
-function spawnBloodDroplet(x, y, z, spd = 18, big = false) {
+function spawnBloodDroplet(x, y, z, spd = 20, big = false) {
   if (S.bloodGlobs.length >= BLOOD_GLOB_CAP) S.bloodGlobs.shift();
-  const a = Math.random() * Math.PI * 2;
-  const s = (0.35 + Math.random() * 1.05) * spd;
+  const a = Math.random() * Math.PI * 2, s = (0.35 + Math.random() * 1.05) * spd;
   S.bloodGlobs.push({
-    x, y, z,
-    vx: Math.cos(a) * s, vy: 7 + Math.random() * (spd * 0.85), vz: Math.sin(a) * s,
-    s: big ? (1.2 + Math.random() * 1.1) : (0.65 + Math.random() * 0.85),
-    life: 1.4,
+    x, y, z, vx: Math.cos(a) * s, vy: 7 + Math.random() * (spd * 0.85), vz: Math.sin(a) * s,
+    s: big ? (1.3 + Math.random() * 1.2) : (0.7 + Math.random() * 0.9), life: 1.5,
   });
 }
 
-const bloodPopMat = new THREE.MeshStandardMaterial({ color: 0x99040a, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.88, depthWrite: false });
-function spawnBloodPop(x, y, z, maxR = 2.6) {
-  if (S.bloodPops.length >= 60) { const old = S.bloodPops.shift(); fxGroup.remove(old.mesh); }
+const bloodPopMat = new THREE.MeshStandardMaterial({ color: 0x99040a, roughness: 0.08, transparent: true, opacity: 0.88, depthWrite: false });
+function spawnBloodPop(x, y, z, maxR = 2.8) {
+  if (S.bloodPops.length >= 65) { const old = S.bloodPops.shift(); fxGroup.remove(old.mesh); }
   const m = new THREE.Mesh(sphereGeo, bloodPopMat);
-  m.position.set(x, y, z);
-  m.scale.setScalar(0.35);
-  fxGroup.add(m);
+  m.position.set(x, y, z); m.scale.setScalar(0.35); fxGroup.add(m);
   S.bloodPops.push({ mesh: m, maxR, life: 0.16, maxL: 0.16 });
 }
 
-function spawnDismemberment(x, y, z, parts = 3, force = 18, dropBody = true, rotY = 0) {
-  // 1. Paint HUGE permanent wet blood pool onto the 2048x2048 Sea-of-Blood!
-  paintBloodSea(x, z, 3.8 + Math.random() * 2.8, 6);
-  S.bloodLiters += 6.5 + Math.random() * 4.0;
+function spawnFireball(x, y, z, maxS, hex = 0xff5a14) {
+  if (S.fireballs.length >= 75) { const old = S.fireballs.shift(); fxGroup.remove(old.mesh); }
+  const m = new THREE.Mesh(sphereGeo, new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.84, depthWrite: false }));
+  m.position.set(x, y, z); m.scale.setScalar(0.6); fxGroup.add(m);
+  S.fireballs.push({ mesh: m, maxS, life: 0.36, maxL: 0.36 });
+  spawnSmoke(x + (Math.random() - 0.5) * 4, y + 2, z + (Math.random() - 0.5) * 4, maxS * 2.4, false, 2.5);
+}
 
-  // 2. Juicy "爆浆" crimson pop globe + dense arterial mist cloud!
-  spawnBloodPop(x, Math.max(0.9, y + 0.5), z, 2.0 + Math.random() * 1.4);
-  if (Math.random() < 0.65) spawnSmoke(x, Math.max(1.1, y + 0.4), z, 4.4 + Math.random() * 2.8, true, 0.95);
+function spawnRing(x, z, maxR, hex = 0xd9b890) {
+  const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }));
+  m.position.set(x, getTerrainH(x, z) + 0.5, z); fxGroup.add(m);
+  S.rings.push({ mesh: m, maxR, life: 0.5, maxL: 0.5 });
+}
 
-  // 3. Permanent fallen whole corpse soaked in blood (NEVER DISAPPEARS!)
-  if (dropBody) addPermanentCorpseBody(x + (Math.random() - 0.5) * 0.8, z + (Math.random() - 0.5) * 0.8, rotY);
+function spawnRubble(x, y, z, count = 14) {
+  for (let i = 0; i < count; i++) {
+    if (S.rubble.length >= RUBBLE_CAP) S.rubble.shift();
+    const a = Math.random() * Math.PI * 2, sp = 8 + Math.random() * 24;
+    S.rubble.push({
+      x: x + (Math.random() - 0.5) * 14, y: y + Math.random() * 14, z: z + (Math.random() - 0.5) * 14,
+      vx: Math.cos(a) * sp, vy: 8 + Math.random() * 18, vz: Math.sin(a) * sp,
+      rx: Math.random() * 6, ry: Math.random() * 6, rz: Math.random() * 6,
+      sx: (Math.random() - 0.5) * 10, sz: (Math.random() - 0.5) * 10, s: 0.8 + Math.random() * 1.8, life: 5.0,
+    });
+  }
+}
 
-  // 4. Flying severed heads, ribcage torsos, limbs -> bounce, splash blood, & STAY PERMANENTLY!
-  for (let i = 0; i < parts; i++) {
+function killZombie(zb, force = 20, gibParts = 2, allowChain = true) {
+  if (zb.dead) return;
+  zb.dead = true;
+  S.funds += zb.rw;
+  S.bloodLiters += 7.5 + Math.random() * 4.5;
+  S.bloodVig = Math.min(0.85, S.bloodVig + 0.015);
+
+  paintSurface(zb.x, zb.z, 4.4 + Math.random() * 3.0, 'blood', 5);
+  if (Math.random() < 0.45) spawnBloodPop(zb.x, zb.y + 1.0, zb.z, 2.4 + Math.random() * 1.4);
+  if (Math.random() < 0.35) spawnSmoke(zb.x, zb.y + 1.2, zb.z, 4.6, true, 0.85);
+  if (zb.type !== 'flyer') addPermanentCorpseBody(zb.x, zb.z, zb.rotY);
+
+  for (let i = 0; i < gibParts; i++) {
     if (S.gibs.length >= 340) {
-      // Settle oldest flying gib permanently right where it is instead of deleting it!
       const old = S.gibs.shift();
       addPermanentGib(old.type, old.x, old.z, old.rx, old.ry, old.rz, old.s);
     }
     const type = GIB_TYPES[Math.floor(Math.random() * GIB_TYPES.length)];
     const a = Math.random() * Math.PI * 2, sp = (0.38 + Math.random() * 0.95) * force;
     S.gibs.push({
-      type, x: x + (Math.random() - 0.5) * 0.6, y: Math.max(0.6, y + Math.random() * 0.8), z: z + (Math.random() - 0.5) * 0.6,
+      type, x: zb.x, y: zb.y + 0.9, z: zb.z,
       vx: Math.cos(a) * sp, vy: 7 + Math.random() * force * 0.78, vz: Math.sin(a) * sp,
       rx: Math.random() * 6, ry: Math.random() * 6, rz: Math.random() * 6,
       sx: (Math.random() - 0.5) * 18, sz: (Math.random() - 0.5) * 18,
-      s: type === 'gore_gib' ? (0.95 + Math.random() * 0.9) : (1.05 + Math.random() * 0.25),
-      bounces: 0, life: 3.2,
+      s: type === 'gore_gib' ? 1.15 : 1.12, bounces: 0, life: 3.0,
     });
   }
-
-  // 5. High-pressure juicy 爆浆 blood geyser fountain (8-12 3D glossy globs painting blood on landing!)
-  const drops = Math.min(12, 6 + parts * 2);
-  for (let i = 0; i < drops; i++) spawnBloodDroplet(x, Math.max(0.9, y + 0.4), z, force * 1.05, i < 3);
+  const drops = Math.min(8, 4 + gibParts * 2);
+  for (let i = 0; i < drops; i++) spawnBloodDroplet(zb.x, zb.y + 1.0, zb.z, force, i < 2);
   sfx.splat();
-}
 
-function spawnFireball(x, y, z, maxS, hex = 0xff5a14) {
-  if (S.fireballs.length >= 65) { const old = S.fireballs.shift(); fxGroup.remove(old.mesh); }
-  const m = new THREE.Mesh(sphereGeo, new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.82, depthWrite: false }));
-  m.position.set(x, y, z); m.scale.setScalar(0.5);
-  fxGroup.add(m);
-  S.fireballs.push({ mesh: m, maxS, life: 0.34, maxL: 0.34 });
-  spawnSmoke(x + (Math.random() - 0.5) * 3, y + 2, z + (Math.random() - 0.5) * 3, maxS * 2.2, false, 2.4);
-}
-
-function spawnRing(x, z, maxR, hex = 0xd9b890) {
-  const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }));
-  m.position.set(x, 0.35, z);
-  fxGroup.add(m);
-  S.rings.push({ mesh: m, maxR, life: 0.5, maxL: 0.5 });
-}
-
-function spawnLightning(from, to, hex = 0xb8e4ff) {
-  const pts = [from.clone()];
-  for (let i = 1; i < 6; i++) {
-    const p = from.clone().lerp(to, i / 6);
-    p.x += (Math.random() - 0.5) * 2.0; p.y += (Math.random() - 0.5) * 1.2; p.z += (Math.random() - 0.5) * 2.0;
-    pts.push(p);
-  }
-  pts.push(to.clone());
-  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: hex }));
-  fxGroup.add(line);
-  S.bolts.push({ mesh: line, life: 0.14 });
-}
-
-// ==================== 4. 480m x 480m MULTI-INTERSECTION 360-DEGREE MAPS ====================
-function clearGroup(g) { while (g.children.length) g.remove(g.children[0]); }
-
-function addCentralCitadel() {
-  // Fortified Octagonal Central Evacuation Citadel at (0, 0)
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(CITADEL_R, CITADEL_R + 2.5, 4.5, 8), assets.mats.concrete);
-  base.position.set(0, 2.25, 0);
-  base.castShadow = true; base.receiveShadow = true;
-  mapGroup.add(base);
-
-  const upper = new THREE.Mesh(new THREE.CylinderGeometry(14, 15.5, 7.5, 8), assets.mats.concrete);
-  upper.position.set(0, 8.0, 0);
-  upper.castShadow = true; upper.receiveShadow = true;
-  mapGroup.add(upper);
-
-  // Command tower + radar dish + helipad H marking on top
-  const tower = new THREE.Mesh(new THREE.BoxGeometry(10, 6.5, 10), assets.mats.steel);
-  tower.position.set(0, 14.5, 0);
-  tower.castShadow = true;
-  mapGroup.add(tower);
-
-  const heliRing = new THREE.Mesh(new THREE.RingGeometry(10.5, 12.0, 32), new THREE.MeshStandardMaterial({ color: 0xc29828, roughness: 0.7, side: THREE.DoubleSide }));
-  heliRing.rotation.x = -Math.PI / 2;
-  heliRing.position.set(0, 11.82, 0);
-  mapGroup.add(heliRing);
-
-  // 4 concrete bastion corner turrets around the Citadel perimeter
-  for (let k = 0; k < 4; k++) {
-    const a = k * Math.PI * 0.5 + Math.PI * 0.25;
-    const p = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.8, 8.5, 8), assets.mats.concrete);
-    p.position.set(Math.cos(a) * 19.5, 4.25, Math.sin(a) * 19.5);
-    p.castShadow = true; p.receiveShadow = true;
-    mapGroup.add(p);
+  // Roguelike Blood-Plague Chain Detonation!
+  if (allowChain && (zb.type === 'boomer' || zb.type === 'bomber' || (S.upg.bloodChain > 0 && Math.random() < S.upg.bloodChain))) {
+    aoeDestruction(zb.x, zb.z, 13, 240, 26, 0xa80a10, false, 0, false);
   }
 }
 
-function addCrossroadMarkings() {
-  const yMat = new THREE.MeshStandardMaterial({ color: 0xc29224, roughness: 0.75 });
-  const wMat = new THREE.MeshStandardMaterial({ color: 0xbec4c8, roughness: 0.78 });
+function aoeDestruction(cx, cz, rad, dmg, force, hex = 0xff5a14, ignite = true, craterDepth = 1.6, allowChain = true) {
+  const effRad = rad * S.upg.blastMul;
+  const cy = getTerrainH(cx, cz);
+  spawnFireball(cx, cy + 2.0, cz, Math.max(3.0, Math.min(26, effRad * 0.44)), hex);
 
-  // Double yellow lines along N-S and E-W main boulevards
-  for (const off of [-0.45, 0.45]) {
-    const ns = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.04, 480), yMat);
-    ns.position.set(off, 0.02, 0); mapGroup.add(ns);
-    const ew = new THREE.Mesh(new THREE.BoxGeometry(480, 0.04, 0.28), yMat);
-    ew.position.set(0, 0.02, off); mapGroup.add(ew);
+  // 1. REAL 3D TERRAIN CRATER DEFORMATION!
+  if (craterDepth > 0.2 && effRad >= 8) {
+    deformTerrainCrater(cx, cz, Math.min(58, effRad * 0.72), craterDepth);
   }
-  // Dashed lane lines on all 4 avenues + outer ring roads!
-  for (const lane of [-14, 14, -135, 135]) {
-    for (let d = -225; d <= 225; d += 18) {
-      if (Math.abs(d) < 32) continue;
-      const d1 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.04, 7.5), wMat);
-      d1.position.set(lane, 0.02, d); mapGroup.add(d1);
-      const d2 = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.04, 0.32), wMat);
-      d2.position.set(d, 0.02, lane); mapGroup.add(d2);
-    }
-  }
-}
+  // 2. IGNITE FLAMMABLE GRASS WILDFIRE!
+  if (ignite) igniteGrass(cx, cz, effRad * 0.9);
 
-function isOnBridgeDeck(x, z) {
-  return Math.abs(x) < 32 || Math.abs(z) < 32 || Math.hypot(x, z) < 46;
-}
-
-function buildMap(mid) {
-  clearGroup(mapGroup);
-  S.fuelTanks = [];
-  S.burningWrecks = [];
-  S.mapId = mid;
-
-  if (mid === 'bridge') {
-    // 480m x 480m 4-WAY CROSS SUSPENSION BRIDGE INTERCHANGE OVER CHOPPY OCEAN!
-    const roadMat = assets.makeRoadMaterial(false, 20, 48);
-    const nsDeck = new THREE.Mesh(new THREE.BoxGeometry(62, 1.8, 490), roadMat);
-    nsDeck.position.set(0, -0.9, 0); nsDeck.receiveShadow = true; mapGroup.add(nsDeck);
-    const ewDeck = new THREE.Mesh(new THREE.BoxGeometry(490, 1.8, 62), roadMat);
-    ewDeck.position.set(0, -0.92, 0); ewDeck.receiveShadow = true; mapGroup.add(ewDeck);
-
-    // Central Octagonal Sea-Fortress Plaza
-    const plaza = new THREE.Mesh(new THREE.CylinderGeometry(48, 52, 2.2, 8), assets.mats.concrete);
-    plaza.position.set(0, -1.0, 0); plaza.receiveShadow = true; mapGroup.add(plaza);
-
-    const ocean = new THREE.Mesh(new THREE.PlaneGeometry(1400, 1400, 80, 80), assets.mats.ocean);
-    ocean.rotation.x = -Math.PI / 2; ocean.position.set(0, -18, 0); mapGroup.add(ocean);
-
-    // 8 Colossal 76m Crimson Suspension Towers across N/S/E/W bridges!
-    for (const d of [-145, 145]) {
-      const tNS = assets.cloneModel('bridge_tower');
-      tNS.scale.set(0.72, 1.0, 1.0); tNS.position.set(0, 0, d); mapGroup.add(tNS);
-      const tEW = assets.cloneModel('bridge_tower');
-      tEW.scale.set(0.72, 1.0, 1.0); tEW.rotation.y = Math.PI * 0.5; tEW.position.set(d, 0, 0); mapGroup.add(tEW);
-    }
-
-    // Burnt wrecks on all 4 bridge arms
-    for (const [cx, cz, ry] of [[-12, -105, 0.5], [14, 110, -0.4], [-115, 10, 1.2], [108, -14, -1.1]]) {
-      const c = assets.cloneModel('car_wreck', 0x7c3832);
-      c.position.set(cx, 0, cz); c.rotation.y = ry; mapGroup.add(c);
-      S.burningWrecks.push({ x: cx, z: cz });
-    }
-    addCentralCitadel();
-  } else if (mid === 'airport') {
-    // 480m x 480m INTERNATIONAL AIRPORT DUAL X-RUNWAYS & 16 EXPLODING FUEL TANKS!
-    const tarmac = new THREE.Mesh(new THREE.BoxGeometry(520, 1.0, 520), assets.makeRoadMaterial(true, 46, 46));
-    tarmac.position.set(0, -0.5, 0); tarmac.receiveShadow = true; mapGroup.add(tarmac);
-    addCrossroadMarkings();
-
-    // 4 Crashed Smoking Jumbo Airliners in the 4 quadrants!
-    for (const [jx, jz, ry] of [[-115, -110, 0.65], [120, -105, -0.8], [-110, 118, 2.3], [115, 112, -2.4]]) {
-      const jb = assets.cloneModel('jumbo_wreck');
-      jb.position.set(jx, 0, jz); jb.rotation.y = ry; mapGroup.add(jb);
-      S.burningWrecks.push({ x: jx, z: jz });
-    }
-
-    // ATC Towers & Perimeter Hangars
-    const atc = assets.cloneModel('airport_tower');
-    atc.position.set(-185, 0, -185); mapGroup.add(atc);
-    for (const [hx, hz, ry] of [[190, -180, 0], [190, 180, 0], [-190, 185, Math.PI * 0.5]]) {
-      const hg = new THREE.Mesh(new THREE.CylinderGeometry(20, 20, 52, 16), assets.mats.steel);
-      hg.rotation.x = Math.PI / 2; hg.rotation.z = ry; hg.position.set(hx, 6, hz);
-      hg.castShadow = true; mapGroup.add(hg);
-    }
-
-    // 16 Chain-Detonating Giant Aviation Fuel Tanks across all 4 approaches!
-    for (let k = 0; k < 16; k++) {
-      const a = (k / 16) * Math.PI * 2 + 0.18;
-      const dist = k % 2 === 0 ? 78 : 148;
-      const fx = Math.cos(a) * dist, fz = Math.sin(a) * dist;
-      const ft = assets.cloneModel('fuel_tank');
-      ft.position.set(fx, 0, fz); mapGroup.add(ft);
-      S.fuelTanks.push({ mesh: ft, x: fx, z: fz, hp: 140, alive: true });
-    }
-    addCentralCitadel();
-  } else {
-    // 480m x 480m FULL METROPOLITAN DISTRICT — 9 INTERSECTIONS, 4 MAIN AVENUES + 4 RING ROADS + 48 SKYSCRAPERS!
-    const ground = new THREE.Mesh(new THREE.BoxGeometry(540, 1.0, 540), assets.makeRoadMaterial(false, 48, 48));
-    ground.position.set(0, -0.5, 0); ground.receiveShadow = true; mapGroup.add(ground);
-    addCrossroadMarkings();
-
-    // 4 Giant Highway Overpasses across North, South, East, West avenues!
-    for (const [ox, oz, ry] of [[0, -102, 0], [0, 102, 0], [-102, 0, Math.PI * 0.5], [102, 0, Math.PI * 0.5]]) {
-      const ov = assets.cloneModel('highway_overpass');
-      ov.scale.set(0.68, 1.0, 1.0);
-      ov.position.set(ox, 0, oz); ov.rotation.y = ry; mapGroup.add(ov);
-    }
-
-    // 48 High-Rise Architectural Buildings organized into real city blocks (leaving 4 main avenues + 4 ring streets open!)
-    const blockCoords = [
-      // Inner 4 city-block quadrants (between main avenues |x|=28 and ring roads |x|=135)
-      [-62, -62], [-96, -62], [-62, -96], [-96, -96],
-      [ 62, -62], [ 96, -62], [ 62, -96], [ 96, -96],
-      [-62,  62], [-96,  62], [-62,  96], [-96,  96],
-      [ 62,  62], [ 96,  62], [ 62,  96], [ 96,  96],
-      // Outer ring skyscraper clusters framing all 8 perimeter entrances!
-      [-182, -62], [-182, -96], [-182, 62], [-182, 96],
-      [ 182, -62], [ 182, -96], [ 182, 62], [ 182, 96],
-      [-62, -182], [-96, -182], [ 62, -182], [ 96, -182],
-      [-62,  182], [-96,  182], [ 62,  182], [ 96,  182],
-      [-182, -182], [182, -182], [-182, 182], [182, 182],
-    ];
-    blockCoords.forEach(([bx, bz], idx) => {
-      const b = assets.cloneModel('city_building');
-      b.position.set(bx, 0, bz);
-      const hs = 0.85 + ((idx * 7) % 6) * 0.24;
-      b.scale.set(1.38, hs, 1.38);
-      b.rotation.y = (idx % 4) * (Math.PI * 0.5);
-      mapGroup.add(b);
-    });
-
-    // Abandoned burning cars across all 4 avenues & intersections
-    const wrecks = [
-      [-12, -75, 0.4], [14, -145, -0.5], [-14, 78, 0.8], [12, 148, -0.6],
-      [-76, 12, 1.3], [-148, -14, -1.2], [82, -12, 1.1], [146, 14, -1.4],
-      [-132, -128, 0.5], [134, -132, -0.7], [-136, 134, 0.9], [132, 130, -0.4],
-    ];
-    wrecks.forEach(([cx, cz, ry], i) => {
-      const c = assets.cloneModel('car_wreck', i % 2 === 0 ? 0x823832 : 0x3b5870);
-      c.position.set(cx, 0, cz); c.rotation.y = ry; mapGroup.add(c);
-      if (i % 2 === 0) S.burningWrecks.push({ x: cx, z: cz });
-    });
-
-    addCentralCitadel();
-  }
-}
-
-// ==================== 5. DEFENSES, 12 INSTANCED ZOMBIES & 3 COLOSSAL 32-44m BOSSES ====================
-function isInsideBuildingBlock(x, z) {
-  if (S.mapId !== 'city') return false;
-  const ax = Math.abs(x), az = Math.abs(z);
-  const inInner = ax > 42 && ax < 116 && az > 42 && az < 116;
-  const inOuter = (ax > 158 && az > 42 && az < 116) || (az > 158 && ax > 42 && ax < 116) || (ax > 158 && az > 158);
-  return inInner || inOuter;
-}
-
-function canPlace(x, z, spec) {
-  if (Math.hypot(x, z) < CITADEL_R + 4) return false;
-  if (Math.abs(x) > MAP_HALF - 8 || Math.abs(z) > MAP_HALF - 8) return false;
-  if (S.mapId === 'bridge' && !isOnBridgeDeck(x, z)) return false;
-  if (isInsideBuildingBlock(x, z)) return false;
-  for (const d of S.defs) {
-    if (Math.hypot(x - d.x, z - d.z) < Math.max(d.hw, d.hd) + Math.max(spec.hw, spec.hd) - 0.3) return false;
-  }
-  return true;
-}
-
-function placeDefense(type, x, z, free = false) {
-  const spec = TOOLS[type];
-  if (!free && (S.funds < spec.cost || !canPlace(x, z, spec))) return false;
-  if (!free) { S.funds -= spec.cost; sfx.build(); }
-
-  const group = new THREE.Group();
-  group.position.set(x, 0, z);
-  // Orient barricades & grinders perpendicular to radial direction from center Citadel!
-  const faceAngle = Math.atan2(-x, -z);
-  if (type === 'wall' || type === 'grinder' || type === 'launchpad') group.rotation.y = faceAngle;
-
-  let anim = null;
-  if (type === 'wall') group.add(assets.cloneModel('wall_barricade'));
-  else if (type === 'launchpad') { anim = assets.cloneModel('trap_launchpad'); group.add(anim); }
-  else if (type === 'grinder') {
-    group.add(assets.cloneModel('trap_grinder_base'));
-    anim = assets.cloneModel('trap_grinder_drum');
-    anim.position.y = 1.05;
-    group.add(anim);
-  } else if (type === 'gatling') {
-    group.add(assets.cloneModel('turret_gatling_base'));
-    anim = assets.cloneModel('turret_gatling_head');
-    anim.position.y = 1.85;
-    group.add(anim);
-  } else if (type === 'tesla') group.add(assets.cloneModel('tower_tesla'));
-
-  entityGroup.add(group);
-  S.defs.push({ type, mesh: group, animNode: anim, x, z, hp: spec.hp, hw: spec.hw, hd: spec.hd, cd: 0, anim: 0 });
-  return true;
-}
-
-function getSpawnPoint() {
-  if (S.mapId === 'airport') {
-    const a = Math.random() * Math.PI * 2;
-    const dist = 195 + Math.random() * 40;
-    return [Math.cos(a) * dist, Math.sin(a) * dist];
-  }
-  // 4 Major Avenues (N, S, E, W) + 4 Outer Ring Intersections!
-  const lane = Math.floor(Math.random() * (S.mapId === 'city' ? 8 : 4));
-  const jitter = (Math.random() - 0.5) * 44;
-  const depth = 185 + Math.random() * 48;
-  if (lane === 0) return [jitter, -depth];       // North Avenue
-  if (lane === 1) return [jitter, depth];        // South Avenue
-  if (lane === 2) return [-depth, jitter];       // West Avenue
-  if (lane === 3) return [depth, jitter];        // East Avenue
-  // 4 Secondary Cross-Street Entrances (City Grid!)
-  if (lane === 4) return [-135 + jitter * 0.4, -depth];
-  if (lane === 5) return [ 135 + jitter * 0.4, -depth];
-  if (lane === 6) return [-135 + jitter * 0.4,  depth];
-  return [135 + jitter * 0.4, depth];
-}
-
-function spawnZombie(type, x, z) {
-  if (S.zombies.length >= 2400) return;
-  const sp = Z_SPEC[type];
-  S.zombies.push({
-    type, x, y: sp.y ? sp.y + Math.random() * 6 : 0, baseY: sp.y ? sp.y + Math.random() * 6 : 0, z,
-    hp: sp.hp, spd: sp.spd * (0.88 + Math.random() * 0.24), r: sp.r, dmg: sp.dmg, rw: sp.rw,
-    rotY: 0, dead: false, atkCd: Math.random() * 0.5, specialCd: 2.5 + Math.random() * 3.0,
-    jumpY: 0, jumpV: 0, ph: Math.random() * Math.PI * 2, trailT: Math.random(),
-  });
-}
-
-function spawnMassiveWave(totalCount = 500) {
-  const weights = [
-    ['walker', 0.34], ['sprinter', 0.16], ['crawler', 0.08], ['hazmat', 0.08],
-    ['riot', 0.06], ['boomer', 0.05], ['spitter', 0.05], ['leaper', 0.05],
-    ['ram', 0.03], ['bomber', 0.04], ['flyer', 0.045], ['necro', 0.015],
-  ];
-  for (const [type, w] of weights) {
-    const cnt = Math.max(2, Math.floor(totalCount * w));
-    for (let i = 0; i < cnt; i++) {
-      const [sx, sz] = getSpawnPoint();
-      spawnZombie(type, sx, sz);
-    }
-  }
-}
-
-function spawnColossalBoss() {
-  if (S.bosses.length >= 3) {
-    feed('☠ 场上已有 3 头摩天楼级巨型尸王在肆虐！', 'danger');
-    return;
-  }
-  const spec = BOSS_CATALOG[S.bossCycle % BOSS_CATALOG.length];
-  S.bossCycle++;
-  const dirs = [[0, -210], [0, 210], [-210, 0], [210, 0]];
-  const [bx, bz] = dirs[S.bossCycle % dirs.length];
-  const mesh = assets.cloneModel(spec.key);
-  mesh.position.set(bx, 0, bz);
-  entityGroup.add(mesh);
-
-  S.bosses.push({
-    ...spec, mesh, x: bx, z: bz, maxHp: spec.hp, slamCd: 4.0, stepT: 0,
-  });
-  sfx.roar();
-  S.camShake = 1.6;
-  feed(`🚨 ${spec.name} 踏碎城区大道降临（血量 ${spec.hp.toLocaleString()}）！`, 'danger');
-}
-
-function killZombie(zb, force = 18, gibParts = 3) {
-  if (zb.dead) return;
-  zb.dead = true;
-  S.funds += zb.rw;
-  S.bloodVig = Math.min(0.92, S.bloodVig + 0.032);
-  spawnDismemberment(zb.x, Math.max(0.6, zb.y), zb.z, gibParts, force, zb.type !== 'flyer', zb.rotY);
-
-  if (zb.type === 'boomer') {
-    spawnAcidPool(zb.x, zb.z, 6.2, 7.0);
-    paintBloodSea(zb.x, zb.z, 9.5, 10);
-    aoeBlast(zb.x, zb.z, 11, 240, 24, 0x628a24, false, true);
-  } else if (zb.type === 'bomber') {
-    paintBloodSea(zb.x, zb.z, 9.0, 10);
-    aoeBlast(zb.x, zb.z, 12, 300, 28, 0xff5a18, true, true);
-  }
-}
-
-function destroyBoss(idx) {
-  const b = S.bosses[idx];
-  // Colossal Boss explodes into a massive 28m lake of blood + 45 permanent severed chunks + 60 blood globs!
-  paintBloodSea(b.x, b.z, 28.0, 24);
-  S.bloodLiters += 650;
-  spawnBloodPop(b.x, 12, b.z, 16.0);
-  spawnDismemberment(b.x, 12, b.z, 36, 36, false, 0);
-  for (let k = 0; k < 50; k++) spawnBloodDroplet(b.x, 12, b.z, 34, true);
-  spawnDecal(b.x, b.z, 26, 'crater');
-  spawnRing(b.x, b.z, 42, 0x9e1c20);
-  for (let k = 0; k < 8; k++) spawnSmoke(b.x + (Math.random() - 0.5) * 16, 8 + k * 4, b.z + (Math.random() - 0.5) * 16, 20, true, 2.8);
-  entityGroup.remove(b.mesh);
-  S.bosses.splice(idx, 1);
-  S.funds += b.reward;
-  addKills(80);
-  sfx.nuke();
-  S.camShake = 2.0;
-  feed(`🏆 ${b.name} 爆浆成漫天血雨与血海！奖励 $${b.reward.toLocaleString()}！`, 'green');
-}
-
-function detonateFuelTank(ft) {
-  if (!ft.alive) return;
-  ft.alive = false;
-  mapGroup.remove(ft.mesh);
-  sfx.nuke();
-  S.camShake = Math.max(S.camShake, 1.5);
-  triggerFlash(ft.x, 12, ft.z, 0xff6e1e, 60, 0.55);
-  spawnRing(ft.x, ft.z, 38, 0xd8a878);
-  spawnDecal(ft.x, ft.z, 24, 'crater');
-  for (let k = 0; k < 5; k++) spawnSmoke(ft.x + (Math.random() - 0.5) * 10, 4 + k * 3, ft.z + (Math.random() - 0.5) * 10, 16, false, 3.6);
-  aoeBlast(ft.x, ft.z, 36, 1800, 44, 0xff5a14, true, true);
-  feed('💥 巨型航空储油罐连环引爆！烈焰黑烟吞噬整片尸潮！', 'amber');
-}
-
-function aoeBlast(cx, cz, rad, dmg, force, hex, hitsAir = true, makeCrater = true) {
-  spawnFireball(cx, 1.8, cz, Math.max(2.8, Math.min(18, rad * 0.40)), hex);
-  if (makeCrater && rad >= 6) spawnDecal(cx, cz, Math.max(6, Math.min(26, rad * 0.9)), 'crater');
-
-  for (const ft of S.fuelTanks) {
-    if (ft.alive && Math.hypot(ft.x - cx, ft.z - cz) < rad + 5.5) {
-      ft.hp -= dmg;
-      if (ft.hp <= 0) detonateFuelTank(ft);
-    }
-  }
-
-  let k = 0;
-  queryGrid(cx, cz, rad + 2.5, (zb) => {
-    if (zb.dead) return;
-    if (zb.type === 'flyer' && !hitsAir) return;
-    if (Math.hypot(zb.x - cx, zb.z - cz) < rad + zb.r) {
-      zb.hp -= dmg;
-      if (zb.hp <= 0) {
-        killZombie(zb, force, rad > 25 ? 1 : 2);
-        k++;
+  // 3. DESTRUCTIBLE BUILDINGS (Collapse & crush zombies underneath!)
+  for (const b of S.buildings) {
+    if (b.dead || b.collapsing) continue;
+    if (Math.hypot(b.x - cx, b.z - cz) < effRad + b.r) {
+      b.hp -= dmg;
+      if (b.hp <= 0) {
+        b.collapsing = true; b.collapseT = 0;
+        S.destroyedBlds++; S.funds += 65;
+        spawnRubble(b.x, b.baseY + b.h * 0.4, b.z, 18);
+        for (let k = 0; k < 4; k++) spawnSmoke(b.x + (Math.random() - 0.5) * 14, b.baseY + 8 + k * 4, b.z + (Math.random() - 0.5) * 14, 18, false, 3.2);
+        S.camShake = Math.max(S.camShake, 0.55);
+        sfx.boom(1.3);
+        // Collapsing building crushes nearby zombies!
+        let cr = 0;
+        queryGrid(b.x, b.z, 22, (zb) => { if (!zb.dead && Math.hypot(zb.x - b.x, zb.z - b.z) < 20) { killZombie(zb, 24, 2, false); cr++; } });
+        addKills(cr);
       }
     }
-  });
+  }
 
+  // 4. DESTRUCTIBLE FOREST TREES (Topple, fly & catch fire!)
+  for (const tr of S.trees) {
+    if (tr.state !== 'stand') continue;
+    const dx = tr.x - cx, dz = tr.z - cz, d = Math.hypot(dx, dz);
+    if (d < effRad + 4) {
+      tr.hp -= dmg;
+      if (tr.hp <= 0) {
+        tr.state = 'fall'; S.destroyedTrees++;
+        tr.fallDir = Math.atan2(dx, dz);
+        tr.vx = (dx / Math.max(1, d)) * force * 0.45;
+        tr.vy = 4 + Math.random() * 9;
+        tr.vz = (dz / Math.max(1, d)) * force * 0.45;
+        if (ignite) { tr.burning = true; tr.burnT = 6.0; }
+      }
+    }
+  }
+
+  // 5. CHAIN-EXPLODING FUEL TANKS!
+  for (const ft of S.fuelTanks) {
+    if (ft.alive && Math.hypot(ft.x - cx, ft.z - cz) < effRad + 6) {
+      ft.hp -= dmg;
+      if (ft.hp <= 0) {
+        ft.alive = false; worldGroup.remove(ft.mesh);
+        sfx.nuke(); S.camShake = Math.max(S.camShake, 1.5);
+        spawnRing(ft.x, ft.z, 44, 0xff8838);
+        aoeDestruction(ft.x, ft.z, 42, 1600, 44, 0xff5a14, true, 4.2, true);
+        feed('💥 城镇储油罐连环引爆！方圆 40 米夷为平地并引燃野火！', 'amber');
+      }
+    }
+  }
+
+  // 6. MASSACRE ZOMBIES & COLOSSAL BOSSES!
+  let k = 0;
+  queryGrid(cx, cz, effRad + 2, (zb) => {
+    if (zb.dead) return;
+    if (Math.hypot(zb.x - cx, zb.z - cz) < effRad + zb.r) {
+      zb.hp -= dmg;
+      if (ignite) zb.burning = 5.0;
+      if (zb.hp <= 0) { killZombie(zb, force, effRad > 30 ? 1 : 2, allowChain); k++; }
+    }
+  });
   for (let i = S.bosses.length - 1; i >= 0; i--) {
     const b = S.bosses[i];
-    if (Math.hypot(b.x - cx, b.z - cz) < rad + b.r) {
+    if (Math.hypot(b.x - cx, b.z - cz) < effRad + b.r) {
       b.hp -= dmg;
-      if (b.hp <= 0) destroyBoss(i);
+      if (b.hp <= 0) {
+        paintSurface(b.x, b.z, 32, 'blood', 20); S.bloodLiters += 700;
+        spawnBloodPop(b.x, getTerrainH(b.x, b.z) + 12, b.z, 18);
+        for (let d = 0; d < 45; d++) spawnBloodDroplet(b.x, getTerrainH(b.x, b.z) + 12, b.z, 36, true);
+        for (let g = 0; g < 22; g++) addPermanentGib(GIB_TYPES[g % 4], b.x + (Math.random() - 0.5) * 18, b.z + (Math.random() - 0.5) * 18, Math.random() * 6, Math.random() * 6, Math.random() * 6, 2.2);
+        entityGroup.remove(b.mesh); S.bosses.splice(i, 1);
+        S.funds += b.rw; k += 120; sfx.nuke(); S.camShake = 2.0;
+        feed(`🏆 ${b.name} 被我军轰成血海！击杀 +120 · 战功 +$${b.rw}！`, 'green');
+      }
     }
   }
   addKills(k);
 }
 
+// ==================== 8. AUTONOMOUS INVASION ARMY SPAWNING (ZERO MANUAL CONTROL!) ====================
+function spawnUnit(type, count = 1) {
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const dist = 16 + Math.random() * 38;
+    const ux = Math.cos(a) * dist, uz = Math.sin(a) * dist;
+    const uy = type === 'jet' ? 62 : type === 'cultivator' ? 16 : getTerrainH(ux, uz);
+    const modelMap = { tank: 'tank_m1a2', flamer: 'flamer_tank', jet: 'fighter_jet', cultivator: 'cultivator', kaiju: 'kaiju_mech' };
+    const mesh = assets.cloneModel(modelMap[type]);
+    if (type === 'jet') mesh.scale.setScalar(1.8);
+    if (type === 'cultivator') mesh.scale.setScalar(1.6);
+    mesh.position.set(ux, uy, uz);
+    entityGroup.add(mesh);
+    const t = findDensestTarget(ux, uz);
+    S.units.push({
+      type, mesh, x: ux, y: uy, z: uz, rotY: 0,
+      tx: t.x, tz: t.z, retargetT: 1.5 + Math.random() * 2, fireCd: 0.2 + Math.random() * 0.4,
+      step: Math.random() * 6, breathT: 0, treadT: 0,
+    });
+  }
+  updateRosterHUD();
+}
+
+function launchAutoNuke() {
+  const t = findDensestTarget(0, 0, 1600);
+  const wh = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.4, 9, 12), new THREE.MeshStandardMaterial({ color: 0x2d3238, metalness: 0.8, roughness: 0.35 }));
+  wh.position.set(t.x, 190, t.z); fxGroup.add(wh);
+  S.nukes.push({ mesh: wh, x: t.x, y: 190, z: t.z });
+  feed('☢️ 轨道核打击卫星锁定最密尸海，战术核弹正在坠落！', 'danger');
+}
+
 function spawnMushroom(x, z) {
-  const g = new THREE.Group();
-  g.position.set(x, 0, z);
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(9.0, 5.2, 46, 16), new THREE.MeshStandardMaterial({ color: 0x3b2a22, emissive: 0xcc4410, emissiveIntensity: 0.7, roughness: 0.95 }));
-  stem.position.y = 23;
-  const cap = new THREE.Mesh(new THREE.SphereGeometry(24, 18, 12), new THREE.MeshStandardMaterial({ color: 0x453228, emissive: 0xff6e1a, emissiveIntensity: 0.9, roughness: 0.9 }));
-  cap.position.y = 48; cap.scale.set(1.3, 0.65, 1.3);
-  g.add(stem, cap);
-  fxGroup.add(g);
-  for (let k = 0; k < 10; k++) spawnSmoke(x + (Math.random() - 0.5) * 24, 10 + k * 5, z + (Math.random() - 0.5) * 24, 28, false, 4.8);
-  S.mushrooms.push({ mesh: g, life: 4.8, maxL: 4.8 });
+  const y0 = getTerrainH(x, z);
+  const g = new THREE.Group(); g.position.set(x, y0, z);
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(12, 7, 65, 16), new THREE.MeshStandardMaterial({ color: 0x3b2a22, emissive: 0xcc4410, emissiveIntensity: 0.7, roughness: 0.95 }));
+  stem.position.y = 32;
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(32, 18, 12), new THREE.MeshStandardMaterial({ color: 0x453228, emissive: 0xff6e1a, emissiveIntensity: 0.9, roughness: 0.9 }));
+  cap.position.y = 66; cap.scale.set(1.3, 0.65, 1.3);
+  g.add(stem, cap); fxGroup.add(g);
+  for (let k = 0; k < 12; k++) spawnSmoke(x + (Math.random() - 0.5) * 35, y0 + 15 + k * 6, z + (Math.random() - 0.5) * 35, 36, false, 5.2);
+  S.mushrooms.push({ mesh: g, life: 5.0, maxL: 5.0 });
 }
 
-function triggerTool(x, z) {
-  const sp = TOOLS[S.tool];
-  if (sp.kind === 'build') {
-    if (!placeDefense(S.tool, x, z, false)) feed('无法部署：资金不足、位于大楼内或位置重叠！', 'danger');
-    return;
-  }
-  if (S.tool === 'laser') return;
-  if (S.cd[S.tool] > 0 || S.funds < sp.cost) { feed('资金不足或冷却中！', 'danger'); return; }
-  S.funds -= sp.cost;
-  S.cd[S.tool] = sp.cd;
-
-  if (S.tool === 'tank') {
-    // Launch M1A2 Tank outward from Citadel straight down whichever avenue you clicked!
-    const dist = Math.max(1, Math.hypot(x, z));
-    const dx = x / dist, dz = z / dist;
-    const sx = dx * (CITADEL_R + 6), sz = dz * (CITADEL_R + 6);
-    const m = assets.cloneModel('tank_m1a2');
-    m.position.set(sx, 0, sz);
-    m.rotation.y = Math.atan2(-dx, -dz);
-    entityGroup.add(m);
-    S.tanks.push({ mesh: m, x: sx, z: sz, dx, dz, fireCd: 0.25, life: 16, treadT: 0 });
-    sfx.boom(1.1);
-    feed('🚜 M1A2 坦克出击！沿选定大道碾出血路并连发 120mm 主炮！', 'amber');
-  } else if (S.tool === 'airstrike') {
-    sfx.jet();
-    const ang = Math.atan2(x, z);
-    const dx = Math.sin(ang), dz = Math.cos(ang);
-    const px = -dz, pz = dx;
-    for (let j = -1; j <= 1; j++) {
-      const m = assets.cloneModel('fighter_jet');
-      m.scale.setScalar(1.65);
-      const sx = x - dx * 210 + px * j * 18, sz = z - dz * 210 + pz * j * 18;
-      m.position.set(sx, 44, sz);
-      m.rotation.y = Math.atan2(-dx, -dz);
-      entityGroup.add(m);
-      S.jets.push({ mesh: m, x: sx, z: sz, dx, dz, tx: x, tz: z, dropped: false, life: 3.4 });
-    }
-    feed('✈️ F-22 编队超低空掠过 480m 城区！28 枚重磅导弹洗地！', 'amber');
-  } else if (S.tool === 'swords') {
-    sfx.swords();
-    const blades = [];
-    const sMat = new THREE.MeshStandardMaterial({ color: 0xcfd8e0, metalness: 0.9, roughness: 0.2, emissive: 0x3a6a80, emissiveIntensity: 0.5 });
-    for (let i = 0; i < 40; i++) {
-      const bx = x + (Math.random() - 0.5) * 42, bz = z + (Math.random() - 0.5) * 42, by = 38 + Math.random() * 48;
-      const sm = new THREE.Mesh(swordGeo, sMat);
-      sm.position.set(bx, by, bz); fxGroup.add(sm);
-      blades.push({ mesh: sm, x: bx, y: by, z: bz, hit: false });
-    }
-    S.rains.push({ blades, life: 1.4 });
-    spawnLightning(new THREE.Vector3(x, 86, z), new THREE.Vector3(x, 0.5, z), 0xdbeeff);
-    aoeBlast(x, z, 26, 720, 30, 0xff7a28, true, true);
-    feed('⚔️ 万剑归宗天雷斩落！整条路口尸潮灰飞烟灭！', 'green');
-  } else if (S.tool === 'kaiju') {
-    const m = assets.cloneModel('kaiju_mech');
-    m.position.set(x, 85, z); entityGroup.add(m);
-    S.mechs.push({ mesh: m, x, y: 85, z, land: false, life: 30, bCd: 1.5, bT: 0, step: 0 });
-    sfx.roar();
-    feed('🤖 22 米军事巨兽空投降临！迎战尸潮与摩天楼巨型尸王！', 'cyan');
-  } else if (S.tool === 'nuke') {
-    const wh = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.8, 7, 12), new THREE.MeshStandardMaterial({ color: 0x2d3238, metalness: 0.8, roughness: 0.35 }));
-    wh.position.set(x, 145, z); fxGroup.add(wh);
-    S.nukes.push({ mesh: wh, x, y: 145, z });
-    feed('☢️ 战术核弹已投放！准备迎接 78 米毁灭冲击波！', 'danger');
-  }
+function updateRosterHUD() {
+  const cnt = { tank: 0, flamer: 0, jet: 0, cultivator: 0, kaiju: 0 };
+  for (const u of S.units) cnt[u.type] = (cnt[u.type] || 0) + 1;
+  const pills = [];
+  if (cnt.tank) pills.push(`<span class="unit-pill">🚜 M1A2坦克 ×${cnt.tank}</span>`);
+  if (cnt.cultivator) pills.push(`<span class="unit-pill">⚔️ 御剑剑仙 ×${cnt.cultivator}</span>`);
+  if (cnt.flamer) pills.push(`<span class="unit-pill">🔥 喷火战车 ×${cnt.flamer}</span>`);
+  if (cnt.jet) pills.push(`<span class="unit-pill">✈️ F-22轰炸机 ×${cnt.jet}</span>`);
+  if (cnt.kaiju) pills.push(`<span class="unit-pill">🤖 22m巨兽 ×${cnt.kaiju}</span>`);
+  if (S.upg.nukeSats) pills.push(`<span class="unit-pill">☢️ 核卫星 ×${S.upg.nukeSats}</span>`);
+  $('roster-list').innerHTML = pills.join('') || '暂无单位';
 }
 
-// ==================== 6. MATCH RESET & 4-DIRECTION STARTER KILLBOX ====================
-function resetMatch() {
-  clearGroup(entityGroup);
-  clearGroup(fxGroup);
-  S.zombies = []; S.bosses = []; S.defs = []; S.tanks = []; S.jets = [];
-  S.missiles = []; S.shells = []; S.acidGlobs = []; S.nukes = []; S.mushrooms = []; S.rings = [];
-  S.bolts = []; S.rains = []; S.mechs = []; S.fireballs = []; S.bloodGlobs = []; S.bloodPops = [];
-  S.smokePuffs = []; S.gibs = []; S.decals = []; S.acidPools = [];
-  S.bloodLiters = 0; S.permCorpseTotal = 0;
-  for (const t of ZOMBIE_TYPES) zInst[t].count = 0;
-  for (const g of GIB_TYPES) { flyGibInst[g].count = 0; permGibInst[g].count = 0; permGibCount[g] = 0; }
-  if (corpseBodyInst) { corpseBodyInst.count = 0; corpseBodyCount = 0; }
-  if (bloodGlobInst) bloodGlobInst.count = 0;
-  clearBloodSea();
+// ==================== 9. ROGUELIKE 3-CHOICE CARD DRAFT & STARTER SELECTION ====================
+let currentDraftOptions = [];
 
-  buildMap(S.mapId);
-  S.over = false; S.elapsed = 0; S.funds = 5500; S.gateHp = 2600; S.gateMax = 2600;
-  S.wave = 1; S.waveT = 16; S.kills = 0; S.combo = 0; S.comboT = 0;
-  S.nukeFlash = 0; S.bloodVig = 0;
-  for (const k in S.cd) S.cd[k] = 0;
-  $('combo-box').classList.add('hidden');
-  $('gameover-overlay').classList.add('hidden');
-
-  // 360-degree starter fortifications guarding ALL 4 avenues (North, South, East, West)!
-  const cardinal = [[0, -1], [0, 1], [-1, 0], [1, 0]];
-  for (const [dx, dz] of cardinal) {
-    const px = -dz, pz = dx;
-    placeDefense('grinder', dx * 44 + px * 7, dz * 44 + pz * 7, true);
-    placeDefense('grinder', dx * 44 - px * 7, dz * 44 - pz * 7, true);
-    placeDefense('launchpad', dx * 56, dz * 56, true);
-    placeDefense('gatling', dx * 34 + px * 14, dz * 34 + pz * 14, true);
-    placeDefense('gatling', dx * 34 - px * 14, dz * 34 - pz * 14, true);
-    placeDefense('tesla', dx * 29, dz * 29, true);
-  }
-
-  // Unleash 650+ zombies immediately from ALL 4 avenues & side streets!
-  spawnMassiveWave(650);
-  feed('🩸 650+ 混编 12 种丧尸从东西南北 8 个路口同时涌入 480m 城区！', 'danger');
+function renderStarterCards() {
+  const grid = $('starter-cards');
+  grid.innerHTML = '';
+  STARTER_CARDS.forEach((c) => {
+    const el = document.createElement('button');
+    el.className = 'rogue-card';
+    el.innerHTML = `<div class="rc-icon">${c.icon}</div><div class="rc-tag">${c.tag}</div><div class="rc-name">${c.name}</div><div class="rc-desc">${c.desc}</div>`;
+    el.addEventListener('click', () => startMatchWithCard(c));
+    grid.appendChild(el);
+  });
 }
 
-function selectTool(tid) {
-  if (!TOOLS[tid]) return;
-  S.tool = tid;
-  document.querySelectorAll('.tool-btn').forEach((b) => b.classList.toggle('active', b.dataset.tool === tid));
-  $('mode-tip').textContent = TOOLS[tid].tip;
-}
+function startMatchWithCard(card) {
+  sfx.unlock();
+  $('start-overlay').classList.add('hidden');
+  $('result-overlay').classList.add('hidden');
+  S.running = true; S.paused = false; S.finished = false;
+  S.timeLeft = MATCH_SECONDS; S.elapsed = 0; S.kills = 0; S.funds = 200; S.draftCost = 350;
+  S.level = 1; S.xp = 0; S.xpNext = 120; S.bloodLiters = 0; S.permCorpses = 0;
+  S.destroyedBlds = 0; S.destroyedTrees = 0; S.combo = 0; S.comboT = 0;
+  S.upg = { tankMulti: 1, blastMul: 1.0, swordPow: 1.0, fireSpread: 1.0, fireDmg: 1.0, jetBombs: 8, fireRate: 1.0, unitSpd: 1.0, bloodChain: 0.0, nukeSats: 0, nukeCdMul: 1.0, nukeTimer: 6.0 };
+  S.rivals = RIVALS_BASE.map((r) => ({ name: r.name, kills: 0, rate: r.rate * (0.85 + Math.random() * 0.35) }));
 
-function selectMap(mid) {
-  document.querySelectorAll('.map-btn').forEach((b) => b.classList.toggle('active', b.dataset.map === mid));
-  S.mapId = mid;
-  if (S.running) {
-    resetMatch();
-    const msgs = {
-      city: '🏙 切换至【480m 失陷大都会 · 9 路口 48 栋高楼】—— 四面八方全线告急！',
-      bridge: '🌉 切换至【480m 跨海四向巨型立交桥】—— 4 条大桥汇聚中央海堡，弹飞坠海！',
-      airport: '✈️ 切换至【480m 国际机场双交叉跑道】—— 4 架坠毁客机 + 16 座连爆储油罐！',
-    };
-    feed(msgs[mid], 'cyan');
+  if (card.unit === 'nuke_combo') {
+    spawnUnit('tank', 2);
+    S.upg.nukeSats = 1;
+    launchAutoNuke();
   } else {
-    buildMap(mid);
+    spawnUnit(card.unit, card.count);
   }
+  S.followIdx = 0; // Start by following your apex invasion unit!
+  $('btn-follow').textContent = '🎥 跟随王牌中 (点击切换)';
+  updateRosterHUD();
+  feed(`🚀 已派出【${card.name}】主动入侵 1,600m 丧尸世界！3 分钟屠杀竞赛开始！`, 'green');
 }
 
-document.querySelectorAll('.tool-btn').forEach((b) => b.addEventListener('click', () => selectTool(b.dataset.tool)));
-document.querySelectorAll('.map-btn').forEach((b) => b.addEventListener('click', () => selectMap(b.dataset.map)));
-$('btn-horde').addEventListener('click', () => {
-  if (!S.running || S.over) return;
-  spawnMassiveWave(500);
-  feed('🧟 8 路口同时空投 +500 混合 12 种血潮！', 'danger');
+function openRoguelikeDraft(titleText) {
+  S.paused = true;
+  $('draft-title').textContent = titleText;
+  const pool = [...ROGUE_CARDS].sort(() => Math.random() - 0.5).slice(0, 3);
+  currentDraftOptions = pool;
+  const box = $('draft-cards');
+  box.innerHTML = '';
+  pool.forEach((c, idx) => {
+    const el = document.createElement('button');
+    el.className = 'rogue-card ' + (c.rarity || '');
+    el.innerHTML = `<div class="rc-icon">${c.icon}</div><div class="rc-tag">${c.tag}</div><div class="rc-name">${c.name}</div><div class="rc-desc">${c.desc}</div><div class="rc-key">按 [${idx + 1}] 快速选择</div>`;
+    el.addEventListener('click', () => pickDraftCard(idx));
+    box.appendChild(el);
+  });
+  $('draft-overlay').classList.remove('hidden');
+}
+
+function pickDraftCard(idx) {
+  const c = currentDraftOptions[idx];
+  if (!c) return;
+  sfx.build();
+  c.apply();
+  updateRosterHUD();
+  feed(`🃏 肉鸽强化生效：【${c.name}】！`, 'cyan');
+  $('draft-overlay').classList.add('hidden');
+  S.paused = false;
+  currentDraftOptions = [];
+}
+
+function triggerPaidDraft() {
+  if (!S.running || S.paused || S.finished) return;
+  if (S.funds < S.draftCost) { feed(`战功不足！需要 $${S.draftCost}`, 'danger'); return; }
+  S.funds -= S.draftCost;
+  S.draftCost = Math.floor(S.draftCost * 1.25 + 80);
+  openRoguelikeDraft('🃏 战功抽卡增援 · 三选一 [按 1 / 2 / 3]');
+}
+
+function finishMatch() {
+  S.finished = true; S.running = false;
+  const all = [...S.rivals.map((r) => ({ name: r.name, kills: Math.floor(r.kills), me: false })), { name: '⭐ 我（当前指挥官）', kills: S.kills, me: true }];
+  all.sort((a, b) => b.kills - a.kills);
+  const myRank = all.findIndex((x) => x.me) + 1;
+  $('res-rank-title').textContent = myRank === 1 ? '🏆 第 1 名 · 全服末日屠戮冠军！' : `第 ${myRank} 名 · 3 分钟屠杀 ${S.kills.toLocaleString()} 只丧尸！`;
+  $('res-stats').innerHTML = `
+    <div class="res-box"><span>累计屠杀丧尸</span><strong>${S.kills.toLocaleString()}</strong></div>
+    <div class="res-box"><span>摧毁高楼 / 树木</span><strong>${S.destroyedBlds} / ${S.destroyedTrees}</strong></div>
+    <div class="res-box"><span>制造血海总升数</span><strong>${Math.floor(S.bloodLiters).toLocaleString()} L</strong></div>
+    <div class="res-box"><span>永久堆叠尸山</span><strong>${S.permCorpses.toLocaleString()}</strong></div>
+  `;
+  $('res-lb').innerHTML = all.map((r, i) => `<div class="lb-row ${r.me ? 'me' : ''}"><span>#${i + 1} ${r.name}</span><span>${r.kills.toLocaleString()} 杀</span></div>`).join('');
+  $('result-overlay').classList.remove('hidden');
+}
+
+// ==================== 10. UI & CAMERA CONTROLS ====================
+$('btn-draft').addEventListener('click', triggerPaidDraft);
+$('btn-more-z').addEventListener('click', () => { if (!S.running) return; populateHorde(600, false); feed('🧟 远端荒野新涌入 +600 尸潮！', 'danger'); });
+$('btn-spawn-boss').addEventListener('click', () => {
+  if (!S.running) return;
+  const spec = BOSS_CATALOG[Math.floor(Math.random() * BOSS_CATALOG.length)];
+  const a = Math.random() * Math.PI * 2, d = 90 + Math.random() * 140;
+  spawnBossAt(spec, Math.max(-720, Math.min(720, S.camTx + Math.cos(a) * d)), Math.max(-720, Math.min(720, S.camTz + Math.sin(a) * d)));
+  sfx.roar(); feed(`☠ 在附近空投【${spec.name}】！`, 'danger');
 });
-$('btn-boss').addEventListener('click', () => { if (!S.running || S.over) return; spawnColossalBoss(); });
-$('btn-start').addEventListener('click', () => { sfx.unlock(); $('start-overlay').classList.add('hidden'); S.running = true; resetMatch(); });
-$('btn-restart').addEventListener('click', () => { sfx.unlock(); resetMatch(); });
-
-const raycaster = new THREE.Raycaster();
-const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-const mouseNDC = new THREE.Vector2();
-const hitPt = new THREE.Vector3();
-
-function updateAim(e) {
-  mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
-  mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
-  raycaster.setFromCamera(mouseNDC, camera);
-  if (raycaster.ray.intersectPlane(groundPlane, hitPt)) {
-    S.aimX = Math.max(-MAP_HALF, Math.min(MAP_HALF, hitPt.x));
-    S.aimZ = Math.max(-MAP_HALF, Math.min(MAP_HALF, hitPt.z));
-  }
-}
+$('btn-follow').addEventListener('click', () => {
+  if (S.units.length === 0) return;
+  S.followIdx = S.followIdx >= S.units.length - 1 ? -1 : S.followIdx + 1;
+  $('btn-follow').textContent = S.followIdx < 0 ? '🎥 自由视角' : `🎥 跟随 #${S.followIdx + 1} (${S.units[S.followIdx].type})`;
+});
+$('btn-speed').addEventListener('click', () => {
+  S.simSpeed = S.simSpeed === 1 ? 2 : 1;
+  $('btn-speed').textContent = `⏩ ${S.simSpeed}x`;
+});
+$('btn-reseed').addEventListener('click', () => {
+  generateRandomWorld(Math.floor(Math.random() * 999999));
+  S.running = false; S.paused = false; S.finished = false;
+  $('start-overlay').classList.remove('hidden');
+});
+$('btn-play-again').addEventListener('click', () => {
+  generateRandomWorld(Math.floor(Math.random() * 999999));
+  $('result-overlay').classList.add('hidden');
+  $('start-overlay').classList.remove('hidden');
+});
 
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
-  sfx.unlock(); updateAim(e);
-  if (e.button === 2) { S.rightDrag = true; S.lastM = { x: e.clientX, y: e.clientY }; return; }
-  if (e.button === 0 && S.running && !S.over) { S.leftHold = true; triggerTool(S.aimX, S.aimZ); }
+  sfx.unlock();
+  if (e.button === 2 || e.button === 0) { S.rightDrag = true; S.lastM = { x: e.clientX, y: e.clientY }; }
 });
 window.addEventListener('pointermove', (e) => {
   if (S.rightDrag) {
     S.camYaw -= (e.clientX - S.lastM.x) * 0.005;
-    S.camPitch = Math.max(0.22, Math.min(1.42, S.camPitch + (e.clientY - S.lastM.y) * 0.004));
+    S.camPitch = Math.max(0.20, Math.min(1.42, S.camPitch + (e.clientY - S.lastM.y) * 0.004));
     S.lastM = { x: e.clientX, y: e.clientY };
   }
-  updateAim(e);
 });
-window.addEventListener('pointerup', (e) => { if (e.button === 0) S.leftHold = false; if (e.button === 2) S.rightDrag = false; });
-canvas.addEventListener('wheel', (e) => { S.camDist = Math.max(20, Math.min(310, S.camDist + e.deltaY * 0.14)); }, { passive: true });
+window.addEventListener('pointerup', () => { S.rightDrag = false; });
+canvas.addEventListener('wheel', (e) => { S.camDist = Math.max(25, Math.min(560, S.camDist + e.deltaY * 0.22)); }, { passive: true });
 window.addEventListener('keydown', (e) => {
   S.keys.add(e.code);
-  const hk = { Digit1: 'wall', Digit2: 'launchpad', Digit3: 'grinder', Digit4: 'gatling', Digit5: 'tesla', KeyQ: 'tank', KeyE: 'airstrike', KeyR: 'laser', KeyF: 'swords', KeyT: 'kaiju', KeyG: 'nuke' };
-  if (hk[e.code]) selectTool(hk[e.code]);
+  if (S.paused && currentDraftOptions.length > 0) {
+    if (e.code === 'Digit1') pickDraftCard(0);
+    else if (e.code === 'Digit2') pickDraftCard(1);
+    else if (e.code === 'Digit3') pickDraftCard(2);
+    return;
+  }
+  if (e.code === 'Space') { e.preventDefault(); triggerPaidDraft(); }
 });
 window.addEventListener('keyup', (e) => S.keys.delete(e.code));
 window.addEventListener('resize', () => {
@@ -1114,655 +1103,536 @@ window.addEventListener('resize', () => {
   composer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// ==================== 7. MAIN 60 FPS GPU-INSTANCED SIMULATION LOOP ====================
-let lastT = performance.now(), fpsFrames = 0, fpsAcc = 0, fps = 60, wreckSmokeT = 0;
+// ==================== 11. NATURE / FIRE / ARMY SIMULATION TICK ====================
+function syncNatureInstanced() {
+  let pc = 0, oc = 0;
+  for (const tr of S.trees) {
+    const im = tr.type === 'pine' ? pineInst : oakInst;
+    const idx = tr.type === 'pine' ? pc : oc;
+    if (idx >= TREE_CAP) continue;
+    dummy.position.set(tr.x, tr.y, tr.z);
+    if (tr.state === 'stand') dummy.rotation.set(0, tr.rotY, 0);
+    else dummy.rotation.set(Math.cos(tr.fallDir) * tr.fallAng, tr.rotY, Math.sin(tr.fallDir) * tr.fallAng);
+    dummy.scale.setScalar(tr.s);
+    dummy.updateMatrix();
+    im.setMatrixAt(idx, dummy.matrix);
+    if (tr.type === 'pine') pc++; else oc++;
+  }
+  pineInst.count = pc; pineInst.instanceMatrix.needsUpdate = true;
+  oakInst.count = oc; oakInst.instanceMatrix.needsUpdate = true;
+
+  let gc = 0;
+  for (const g of S.grassTufts) {
+    if (!g.alive || gc >= GRASS_CAP) continue;
+    dummy.position.set(g.x, g.y, g.z);
+    dummy.rotation.set(0, g.rotY, 0);
+    dummy.scale.setScalar(g.s);
+    dummy.updateMatrix();
+    grassInst.setMatrixAt(gc++, dummy.matrix);
+  }
+  grassInst.count = gc; grassInst.instanceMatrix.needsUpdate = true;
+}
+
+let lastT = performance.now(), fpsFrames = 0, fpsAcc = 0, fps = 60, lbTimer = 0, natureDirty = false;
 const shellMat = new THREE.MeshBasicMaterial({ color: 0xffe090 });
 const missileMat = new THREE.MeshStandardMaterial({ color: 0x454b52, metalness: 0.7, roughness: 0.35 });
-const acidGlobMat = new THREE.MeshBasicMaterial({ color: 0x84c928 });
+const flameJetMat = new THREE.MeshBasicMaterial({ color: 0xff6a14 });
 
 function tick(now) {
   requestAnimationFrame(tick);
-  const dt = Math.min(0.05, (now - lastT) * 0.001);
+  const rawDt = Math.min(0.05, (now - lastT) * 0.001);
   lastT = now;
-  fpsFrames++; fpsAcc += dt;
+  fpsFrames++; fpsAcc += rawDt;
   if (fpsAcc >= 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsFrames = 0; fpsAcc = 0; }
 
-  assets.oceanUniforms.uTime.value = now * 0.001;
-
-  wreckSmokeT -= dt;
-  if (wreckSmokeT <= 0 && S.burningWrecks.length > 0) {
-    wreckSmokeT = 0.45;
-    const w = S.burningWrecks[Math.floor(Math.random() * S.burningWrecks.length)];
-    spawnSmoke(w.x, 2.2, w.z, 9.5, false, 3.4);
-  }
-
-  // Camera pan across entire 480m x 480m city!
-  const pan = (80 + S.camDist * 0.55) * dt;
+  // Camera movement (WASD breaks follow mode smoothly!)
+  const pan = (120 + S.camDist * 0.65) * rawDt;
   const fx = -Math.sin(S.camYaw), fz = -Math.cos(S.camYaw);
   const rx = Math.cos(S.camYaw), rz = -Math.sin(S.camYaw);
-  if (S.keys.has('KeyW') || S.keys.has('ArrowUp')) { S.camTx += fx * pan; S.camTz += fz * pan; }
-  if (S.keys.has('KeyS') || S.keys.has('ArrowDown')) { S.camTx -= fx * pan; S.camTz -= fz * pan; }
-  if (S.keys.has('KeyA') || S.keys.has('ArrowLeft')) { S.camTx -= rx * pan; S.camTz -= rz * pan; }
-  if (S.keys.has('KeyD') || S.keys.has('ArrowRight')) { S.camTx += rx * pan; S.camTz += rz * pan; }
-  S.camTx = Math.max(-210, Math.min(210, S.camTx));
-  S.camTz = Math.max(-210, Math.min(210, S.camTz));
+  let manualMove = false;
+  if (S.keys.has('KeyW') || S.keys.has('ArrowUp')) { S.camTx += fx * pan; S.camTz += fz * pan; manualMove = true; }
+  if (S.keys.has('KeyS') || S.keys.has('ArrowDown')) { S.camTx -= fx * pan; S.camTz -= fz * pan; manualMove = true; }
+  if (S.keys.has('KeyA') || S.keys.has('ArrowLeft')) { S.camTx -= rx * pan; S.camTz -= rz * pan; manualMove = true; }
+  if (S.keys.has('KeyD') || S.keys.has('ArrowRight')) { S.camTx += rx * pan; S.camTz += rz * pan; manualMove = true; }
+  if (manualMove && S.followIdx >= 0) { S.followIdx = -1; $('btn-follow').textContent = '🎥 自由视角'; }
 
-  const sh = S.camShake > 0.005 ? S.camShake * 1.8 : 0;
-  S.camShake = Math.max(0, S.camShake - dt * 2.8);
+  if (S.followIdx >= 0 && S.units[S.followIdx]) {
+    const u = S.units[S.followIdx];
+    S.camTx += (u.x - S.camTx) * Math.min(1, rawDt * 4.5);
+    S.camTz += (u.z - S.camTz) * Math.min(1, rawDt * 4.5);
+  }
+  S.camTx = Math.max(-740, Math.min(740, S.camTx));
+  S.camTz = Math.max(-740, Math.min(740, S.camTz));
+
+  const sh = S.camShake > 0.005 ? S.camShake * 2.0 : 0;
+  S.camShake = Math.max(0, S.camShake - rawDt * 2.8);
+  const camBaseY = getTerrainH(S.camTx, S.camTz);
   camera.position.set(
     S.camTx + Math.sin(S.camYaw) * Math.cos(S.camPitch) * S.camDist + (Math.random() - 0.5) * sh,
-    Math.sin(S.camPitch) * S.camDist + (Math.random() - 0.5) * sh,
+    camBaseY + Math.sin(S.camPitch) * S.camDist + (Math.random() - 0.5) * sh,
     S.camTz + Math.cos(S.camYaw) * Math.cos(S.camPitch) * S.camDist + (Math.random() - 0.5) * sh
   );
-  camera.lookAt(S.camTx, 0, S.camTz);
-  sun.position.set(S.camTx - 110, 165, S.camTz + 85);
-  sun.target.position.set(S.camTx, 0, S.camTz);
+  camera.lookAt(S.camTx, camBaseY, S.camTz);
+  sun.position.set(S.camTx - 160, camBaseY + 220, S.camTz + 120);
+  sun.target.position.set(S.camTx, camBaseY, S.camTz);
 
-  targetRing.visible = S.running && !S.over;
-  targetRing.position.set(S.aimX, 0.28, S.aimZ);
-  const sp = TOOLS[S.tool];
-  const rad = sp.kind === 'build' ? (sp.r && sp.r < 12 ? sp.r : 3.4) : ({ tank: 6, airstrike: 22, laser: 12, swords: 22, kaiju: 12, nuke: 40 }[S.tool] || 12);
-  targetRing.scale.set(rad, rad, 1);
-
-  if (S.running && !S.over) {
+  if (S.running && !S.paused && !S.finished) {
+    const dt = rawDt * S.simSpeed;
     S.elapsed += dt;
-    for (const k in S.cd) if (S.cd[k] > 0) S.cd[k] = Math.max(0, S.cd[k] - dt);
+    S.timeLeft -= dt;
+    if (S.timeLeft <= 0) { S.timeLeft = 0; finishMatch(); composer.render(); return; }
+
     if (S.comboT > 0) { S.comboT -= dt; if (S.comboT <= 0) { S.combo = 0; $('combo-box').classList.add('hidden'); } }
-    if (S.nukeFlash > 0) { S.nukeFlash = Math.max(0, S.nukeFlash - dt * 1.45); $('nuke-flash').style.opacity = S.nukeFlash; }
-    if (S.bloodVig > 0) { S.bloodVig = Math.max(0, S.bloodVig - dt * 0.75); $('blood-vignette').style.opacity = S.bloodVig; }
-    if (S.flashLife > 0) { S.flashLife -= dt; if (S.flashLife <= 0) flashLight.intensity = 0; }
+    if (S.nukeFlash > 0) { S.nukeFlash = Math.max(0, S.nukeFlash - rawDt * 1.4); $('nuke-flash').style.opacity = S.nukeFlash; }
+    if (S.bloodVig > 0) { S.bloodVig = Math.max(0, S.bloodVig - rawDt * 0.75); $('blood-vignette').style.opacity = S.bloodVig; }
+    if (S.flashLife > 0) { S.flashLife -= rawDt; if (S.flashLife <= 0) flashLight.intensity = 0; }
 
     rebuildGrid();
 
-    // Massive Multi-Intersection Waves
-    S.waveT -= dt;
-    if (S.waveT <= 0) {
-      S.wave++;
-      S.waveT = Math.max(10.0, 16.5 - S.wave * 0.35);
-      const cnt = Math.min(900, 480 + S.wave * 110);
-      spawnMassiveWave(cnt);
-      feed(`🩸 第 ${S.wave} 波（+${cnt} 只 12 种丧尸）从 8 个路口同时涌入！`, 'danger');
-      if (S.wave % 2 === 0) spawnColossalBoss();
-    }
+    // Replenish outer sectors so 1,600m world ALWAYS stays packed with 2,500+ zombies!
+    if (S.zombies.length < 2300) populateHorde(500, false);
 
-    // Continuous Orbital Laser
-    const laserOn = S.tool === 'laser' && S.leftHold;
-    laserGroup.visible = laserOn;
-    if (laserOn) {
-      laserGroup.position.set(S.aimX, 0, S.aimZ);
-      laserGroup.rotation.y += dt * 4.5;
-      if (S.cd.laser <= 0) {
-        S.cd.laser = 0.08; sfx.laser();
-        triggerFlash(S.aimX, 10, S.aimZ, 0xffaa44, 34, 0.14);
-        aoeBlast(S.aimX, S.aimZ, 12.5, 280, 24, 0xff8828, true, true);
-        S.camShake = Math.max(S.camShake, 0.16);
+    // Autonomous Orbital Nuclear Satellites
+    if (S.upg.nukeSats > 0) {
+      S.upg.nukeTimer -= dt;
+      if (S.upg.nukeTimer <= 0) {
+        S.upg.nukeTimer = Math.max(3.5, (14.0 / S.upg.nukeSats) * S.upg.nukeCdMul);
+        launchAutoNuke();
       }
     }
 
-    // Acid pools & spitter acid globs
-    for (let i = S.acidPools.length - 1; i >= 0; i--) {
-      const ap = S.acidPools[i]; ap.life -= dt;
-      for (const d of S.defs) if (Math.hypot(d.x - ap.x, d.z - ap.z) < ap.r + 1.5) d.hp -= 30 * dt;
-      if (ap.life <= 0) { fxGroup.remove(ap.mesh); S.acidPools.splice(i, 1); }
-    }
-    for (let i = S.acidGlobs.length - 1; i >= 0; i--) {
-      const ag = S.acidGlobs[i];
-      ag.mesh.position.x += ag.vx * dt; ag.mesh.position.y += ag.vy * dt; ag.mesh.position.z += ag.vz * dt; ag.vy -= 22 * dt;
-      if (ag.mesh.position.y <= 0.3) {
-        spawnAcidPool(ag.mesh.position.x, ag.mesh.position.z, 4.2, 4.5);
-        fxGroup.remove(ag.mesh); S.acidGlobs.splice(i, 1);
-      }
-    }
+    // ==================== SPREADING GRASS WILDFIRE PHYSICS ====================
+    let fireVis = 0;
+    for (let i = activeFireCells.length - 1; i >= 0; i--) {
+      const fc = activeFireCells[i];
+      const idx = fc.idx;
+      fireFuel[idx] -= dt * 0.65;
+      fc.spreadT -= dt * S.upg.fireSpread;
+      const wx = (fc.cx + 0.5) * FIRE_CELL - WORLD_HALF;
+      const wz = (fc.cz + 0.5) * FIRE_CELL - WORLD_HALF;
+      const wy = getTerrainH(wx, wz);
 
-    // Defenses (Spatial-Hash accelerated!)
-    for (let i = S.defs.length - 1; i >= 0; i--) {
-      const d = S.defs[i];
-      if (d.hp <= 0) {
-        spawnFireball(d.x, 1.5, d.z, 4.5, 0xff5a18);
-        spawnDecal(d.x, d.z, 7, 'crater');
-        sfx.boom(0.9); entityGroup.remove(d.mesh); S.defs.splice(i, 1); continue;
-      }
-      d.cd = Math.max(0, d.cd - dt); d.anim = Math.max(0, d.anim - dt);
-
-      if (d.type === 'launchpad') {
-        if (d.animNode) d.animNode.position.y = Math.sin(d.anim * 16) * 0.55;
-        if (d.cd <= 0) {
-          let fl = 0;
-          queryGrid(d.x, d.z, 5.2, (zb) => {
-            if (!zb.dead && zb.type !== 'flyer' && Math.hypot(zb.x - d.x, zb.z - d.z) < 4.8) {
-              killZombie(zb, 34, 2); fl++;
-            }
-          });
-          if (fl > 0) { d.cd = 0.45; d.anim = 0.28; sfx.launchpad(); addKills(fl); }
+      // Spread wildfire downwind & radially to flammable grass!
+      if (fc.spreadT <= 0) {
+        fc.spreadT = 0.65 + Math.random() * 0.55;
+        paintSurface(wx, wz, 14, 'char', 0);
+        // Burn 3D grass tufts inside this cell
+        for (const g of S.grassTufts) if (g.alive && g.cell === idx) { g.alive = false; natureDirty = true; }
+        // Ignite forest trees inside burning cell!
+        for (const tr of S.trees) {
+          if (tr.state === 'stand' && !tr.burning && Math.hypot(tr.x - wx, tr.z - wz) < 15) { tr.burning = true; tr.burnT = 5.0; }
         }
-      } else if (d.type === 'grinder') {
-        if (d.animNode) d.animNode.rotation.x += dt * 13.5;
-        if (d.cd <= 0) {
-          let ch = 0;
-          queryGrid(d.x, d.z, 5.0, (zb) => {
-            if (!zb.dead && zb.type !== 'flyer' && Math.hypot(zb.x - d.x, zb.z - d.z) < 4.5) {
-              zb.hp -= 160;
-              if (zb.hp <= 0) { killZombie(zb, 20, 3); ch++; }
-            }
-          });
-          if (ch > 0) { d.cd = 0.11; sfx.grind(); addKills(ch); }
-        }
-      } else if (d.type === 'gatling' && d.cd <= 0) {
-        let best = null, bs = 9999;
-        queryGrid(d.x, d.z, 62, (zb) => {
-          if (zb.dead) return;
-          const dist = Math.hypot(zb.x - d.x, zb.z - d.z);
-          const pri = dist * (zb.type === 'flyer' || zb.type === 'bomber' || zb.type === 'necro' || zb.type === 'spitter' ? 0.5 : 1);
-          if (dist < 62 && pri < bs) { bs = pri; best = { x: zb.x, y: zb.y + 1.1, z: zb.z }; }
-        });
-        if (!best && S.bosses.length > 0) {
-          const b = S.bosses[0];
-          if (Math.hypot(b.x - d.x, b.z - d.z) < 95) best = { x: b.x, y: 12, z: b.z };
-        }
-        if (best) {
-          d.cd = 0.085;
-          const dx = best.x - d.x, dy = best.y - 2.4, dz = best.z - d.z;
-          const len = Math.max(0.1, Math.hypot(dx, dy, dz));
-          if (d.animNode) d.animNode.rotation.y = Math.atan2(-dx, -dz);
-          const sh = new THREE.Mesh(boxGeo, shellMat);
-          sh.scale.set(0.24, 0.24, 1.6);
-          sh.position.set(d.x + (dx / len) * 2.6, 2.4 + (dy / len) * 2.6, d.z + (dz / len) * 2.6);
-          sh.rotation.y = Math.atan2(-dx, -dz);
-          fxGroup.add(sh);
-          S.shells.push({ mesh: sh, vx: (dx / len) * 120, vy: (dy / len) * 120, vz: (dz / len) * 120, dmg: 60, cannon: false, life: 0.72 });
-          sfx.gatling();
-        }
-      } else if (d.type === 'tesla' && d.cd <= 0) {
-        const hits = [];
-        queryGrid(d.x, d.z, 48, (zb) => {
-          if (!zb.dead && hits.length < 9 && Math.hypot(zb.x - d.x, zb.z - d.z) < 48) hits.push(zb);
-        });
-        let hitBoss = null;
-        for (const b of S.bosses) if (Math.hypot(b.x - d.x, b.z - d.z) < 58) { hitBoss = b; break; }
-        if (hits.length > 0 || hitBoss) {
-          d.cd = 0.60; sfx.tesla();
-          const from = new THREE.Vector3(d.x, 6.2, d.z);
-          let zk = 0;
-          for (const h of hits) {
-            spawnLightning(from, new THREE.Vector3(h.x, h.y + 1.2, h.z));
-            h.hp -= 155;
-            if (h.hp <= 0) { killZombie(h, 18, 2); zk++; }
+        // Roast zombies caught in wildfire!
+        let fk = 0;
+        queryGrid(wx, wz, 14, (zb) => {
+          if (!zb.dead && zb.type !== 'flyer' && Math.hypot(zb.x - wx, zb.z - wz) < 14) {
+            zb.hp -= 55 * S.upg.fireDmg;
+            if (zb.hp <= 0) { killZombie(zb, 14, 2, true); fk++; }
           }
-          if (hitBoss) {
-            spawnLightning(from, new THREE.Vector3(hitBoss.x, 14, hitBoss.z));
-            hitBoss.hp -= 180;
-            const bi = S.bosses.indexOf(hitBoss);
-            if (bi >= 0 && hitBoss.hp <= 0) destroyBoss(bi);
+        });
+        addKills(fk);
+
+        if (Math.random() < 0.35) spawnSmoke(wx, wy + 5, wz, 11, false, 2.2);
+
+        // Spread to 1-2 neighbor cells biased by wind!
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const bias = (dx * windX + dz * windZ) > 0 ? 0.55 : 0.24;
+          if (Math.random() < bias) {
+            const nx = fc.cx + dx, nz = fc.cz + dz;
+            if (nx >= 0 && nx < FIRE_GRID && nz >= 0 && nz < FIRE_GRID) {
+              const nIdx = nz * FIRE_GRID + nx;
+              if (fireState[nIdx] === 0 && activeFireCells.length < 480) {
+                fireState[nIdx] = 1; fireFuel[nIdx] = 5.5 + Math.random() * 4.0;
+                activeFireCells.push({ idx: nIdx, cx: nx, cz: nz, spreadT: 0.5 + Math.random() * 0.6 });
+              }
+            }
           }
-          addKills(zk);
         }
       }
+
+      // Render animated 3D flame plumes for burning cells
+      if (fireVis < FIRE_VIS_CAP - 1) {
+        const flick = 0.75 + Math.sin(S.elapsed * 14 + idx) * 0.35;
+        dummy.position.set(wx + Math.sin(idx) * 4, wy, wz + Math.cos(idx) * 4);
+        dummy.rotation.set(windX * 0.25, S.elapsed * 2 + idx, windZ * 0.25);
+        dummy.scale.set(1.2, flick * Math.min(1.4, fireFuel[idx] * 0.35), 1.2);
+        dummy.updateMatrix();
+        fireConeInst.setMatrixAt(fireVis++, dummy.matrix);
+      }
+
+      if (fireFuel[idx] <= 0) {
+        fireState[idx] = 2;
+        activeFireCells.splice(i, 1);
+      }
+    }
+    fireConeInst.count = fireVis;
+    fireConeInst.instanceMatrix.needsUpdate = true;
+
+    // ==================== COLLAPSING BUILDINGS & FALLING TREES PHYSICS ====================
+    for (const b of S.buildings) {
+      if (!b.collapsing || b.dead) continue;
+      b.collapseT += dt;
+      const p = Math.min(1, b.collapseT / 2.2);
+      b.mesh.position.y = b.baseY - p * b.h * 0.92;
+      b.mesh.position.x = b.x + Math.sin(S.elapsed * 38) * (1 - p) * 0.8;
+      b.mesh.rotation.x = p * b.tiltX * 0.45;
+      b.mesh.rotation.z = p * b.tiltZ * 0.45;
+      if (p >= 1) { b.dead = true; worldGroup.remove(b.mesh); }
     }
 
-    // M1A2 Tanks (360° Outward Avenue Assault!)
-    for (let i = S.tanks.length - 1; i >= 0; i--) {
-      const tk = S.tanks[i]; tk.life -= dt; tk.treadT -= dt;
-      tk.x += tk.dx * 20 * dt; tk.z += tk.dz * 20 * dt;
-      tk.mesh.position.set(tk.x, 0, tk.z);
-      let cr = 0;
-      queryGrid(tk.x, tk.z, 5.5, (zb) => {
-        if (!zb.dead && zb.type !== 'flyer' && Math.hypot(zb.x - tk.x, zb.z - tk.z) < 4.5) {
-          killZombie(zb, 22, 2); cr++;
+    for (const tr of S.trees) {
+      if (tr.burning && tr.state === 'stand') {
+        tr.burnT -= dt;
+        if (Math.random() < 0.08) spawnSmoke(tr.x, tr.y + 7, tr.z, 9, false, 2.0);
+        if (tr.burnT <= 0) { tr.state = 'fall'; tr.burning = false; S.destroyedTrees++; igniteGrass(tr.x, tr.z, 16); }
+      }
+      if (tr.state === 'fall') {
+        tr.fallAng = Math.min(Math.PI * 0.49, tr.fallAng + dt * 2.2);
+        tr.x += tr.vx * dt; tr.z += tr.vz * dt; tr.y += tr.vy * dt; tr.vy -= 26 * dt;
+        const th = getTerrainH(tr.x, tr.z) + 0.4;
+        if (tr.y < th) { tr.y = th; tr.vx *= 0.4; tr.vz *= 0.4; tr.vy = 0; }
+        if (tr.fallAng >= Math.PI * 0.48 && Math.abs(tr.vx) < 0.5) tr.state = 'down';
+        natureDirty = true;
+      }
+    }
+    if (natureDirty) { syncNatureInstanced(); natureDirty = false; }
+
+    // ==================== 100% AUTONOMOUS INVASION ARMY AI ====================
+    for (const u of S.units) {
+      u.retargetT -= dt; u.fireCd -= dt * S.upg.fireRate; u.treadT -= dt;
+      if (u.retargetT <= 0 || Math.hypot(u.tx - u.x, u.tz - u.z) < 22) {
+        const t = findDensestTarget(u.x, u.z, u.type === 'jet' ? 1600 : 750);
+        u.tx = t.x; u.tz = t.z;
+        u.retargetT = u.type === 'jet' ? 3.5 : 2.6;
+      }
+
+      const dx = u.tx - u.x, dz = u.tz - u.z, dist = Math.max(0.1, Math.hypot(dx, dz));
+      const spdMap = { tank: 24, flamer: 30, jet: 125, cultivator: 58, kaiju: 22 };
+      const spd = spdMap[u.type] * S.upg.unitSpd;
+      u.x = Math.max(-WORLD_HALF + 25, Math.min(WORLD_HALF - 25, u.x + (dx / dist) * spd * dt));
+      u.z = Math.max(-WORLD_HALF + 25, Math.min(WORLD_HALF - 25, u.z + (dz / dist) * spd * dt));
+      u.rotY = Math.atan2(-dx, -dz);
+
+      if (u.type === 'jet') {
+        u.y = getTerrainH(u.x, u.z) + 56;
+        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
+        if (dist < 110 && u.fireCd <= 0) {
+          u.fireCd = 2.4; sfx.jet();
+          for (let k = 0; k < S.upg.jetBombs; k++) {
+            const mm = new THREE.Mesh(boxGeo, missileMat); mm.scale.set(0.7, 0.7, 2.5);
+            mm.position.set(u.x + (Math.random() - 0.5) * 10, u.y - 3, u.z + (Math.random() - 0.5) * 10);
+            fxGroup.add(mm);
+            const tx = u.tx + (Math.random() - 0.5) * 58, tz = u.tz + (Math.random() - 0.5) * 58;
+            const ddx = tx - mm.position.x, ddy = getTerrainH(tx, tz) - mm.position.y, ddz = tz - mm.position.z;
+            const len = Math.max(1, Math.hypot(ddx, ddy, ddz));
+            S.missiles.push({ mesh: mm, vx: (ddx / len) * 115, vy: (ddy / len) * 115, vz: (ddz / len) * 115 });
+          }
         }
-      });
-      if (cr > 0) {
+      } else if (u.type === 'cultivator') {
+        u.step += dt * 4;
+        u.y = getTerrainH(u.x, u.z) + 15 + Math.sin(u.step) * 2.2;
+        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
+        if (dist < 95 && u.fireCd <= 0) {
+          u.fireCd = 1.45; sfx.swords();
+          const blades = [];
+          const cnt = Math.min(48, Math.floor(22 * S.upg.swordPow));
+          const sMat = new THREE.MeshStandardMaterial({ color: 0x62f5c8, emissive: 0x24a880, emissiveIntensity: 0.75 });
+          for (let k = 0; k < cnt; k++) {
+            const bx = u.tx + (Math.random() - 0.5) * 44, bz = u.tz + (Math.random() - 0.5) * 44;
+            const sm = new THREE.Mesh(swordGeo, sMat);
+            sm.position.set(bx, u.y + 26 + Math.random() * 28, bz); fxGroup.add(sm);
+            blades.push({ mesh: sm, x: bx, y: sm.position.y, z: bz, hit: false });
+          }
+          S.rains.push({ blades, life: 1.25 });
+          aoeDestruction(u.tx, u.tz, 24, 580 * S.upg.swordPow, 28, 0x38e8b0, true, 1.4, true);
+        }
+      } else if (u.type === 'flamer') {
+        u.y = getTerrainH(u.x, u.z);
+        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
+        // Continuously ignite prairies & crush zombies!
+        if (u.treadT <= 0) { u.treadT = 0.25; igniteGrass(u.x, u.z, 22); }
+        let cr = 0;
+        queryGrid(u.x, u.z, 7, (zb) => { if (!zb.dead && Math.hypot(zb.x - u.x, zb.z - u.z) < 6) { killZombie(zb, 20, 2, true); cr++; } });
         addKills(cr);
-        if (tk.treadT <= 0) {
-          tk.treadT = 0.14;
-          spawnDecal(tk.x - tk.dz * 1.5, tk.z + tk.dx * 1.5, 2.4, 'blood');
-          spawnDecal(tk.x + tk.dz * 1.5, tk.z - tk.dx * 1.5, 2.4, 'blood');
+        if (u.fireCd <= 0) {
+          u.fireCd = 0.22;
+          const fx2 = u.x + (dx / dist) * 16, fz2 = u.z + (dz / dist) * 16;
+          igniteGrass(fx2, fz2, 26);
+          spawnFireball(fx2, getTerrainH(fx2, fz2) + 2, fz2, 5.2, 0xff5a12);
+          aoeDestruction(fx2, fz2, 16, 180 * S.upg.fireDmg, 20, 0xff5a12, true, 0, true);
         }
-      }
-      tk.fireCd -= dt;
-      if (tk.fireCd <= 0) {
-        tk.fireCd = 0.50; sfx.boom(0.85);
-        spawnSmoke(tk.x + tk.dx * 5.5, 2.2, tk.z + tk.dz * 5.5, 3.6, false, 0.9);
-        const sh = new THREE.Mesh(boxGeo, shellMat);
-        sh.scale.set(0.6, 0.6, 2.2);
-        sh.position.set(tk.x + tk.dx * 5.5, 2.1, tk.z + tk.dz * 5.5);
-        sh.rotation.y = tk.mesh.rotation.y;
-        fxGroup.add(sh);
-        S.shells.push({ mesh: sh, vx: tk.dx * 110, vy: 0, vz: tk.dz * 110, dmg: 440, cannon: true, life: 1.8 });
-      }
-      if (tk.life <= 0 || Math.abs(tk.x) > MAP_HALF + 10 || Math.abs(tk.z) > MAP_HALF + 10) {
-        entityGroup.remove(tk.mesh); S.tanks.splice(i, 1);
+      } else if (u.type === 'kaiju') {
+        u.step += dt * 4.2;
+        u.y = getTerrainH(u.x, u.z) + Math.abs(Math.sin(u.step)) * 1.1;
+        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
+        let st = 0;
+        queryGrid(u.x, u.z, 11, (zb) => { if (!zb.dead && Math.hypot(zb.x - u.x, zb.z - u.z) < 9.5) { killZombie(zb, 28, 2, true); st++; } });
+        addKills(st);
+        // Crush trees & buildings in path!
+        for (const tr of S.trees) if (tr.state === 'stand' && Math.hypot(tr.x - u.x, tr.z - u.z) < 9) { tr.state = 'fall'; tr.fallDir = u.rotY; S.destroyedTrees++; natureDirty = true; }
+        if (u.fireCd <= 0) { u.fireCd = 2.6; u.breathT = 1.05; sfx.roar(); triggerFlash(u.x, u.y + 14, u.z, 0xff922e, 55, 0.7); }
+        if (u.breathT > 0) {
+          u.breathT -= dt;
+          const bx = -Math.sin(u.rotY), bz = -Math.cos(u.rotY);
+          for (let s = 1; s <= 5; s++) aoeDestruction(u.x + bx * s * 14, u.z + bz * s * 14, 12, 320 * dt * 10, 28, 0xff7820, true, 0.4, true);
+        }
+      } else {
+        // M1A2 Main Battle Tank
+        u.y = getTerrainH(u.x, u.z);
+        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
+        let cr = 0;
+        queryGrid(u.x, u.z, 6, (zb) => { if (!zb.dead && zb.type !== 'flyer' && Math.hypot(zb.x - u.x, zb.z - u.z) < 5.2) { killZombie(zb, 22, 2, true); cr++; } });
+        if (cr > 0) {
+          addKills(cr);
+          if (u.treadT <= 0) { u.treadT = 0.16; paintSurface(u.x, u.z, 3.2, 'blood', 2); }
+        }
+        // Knock down trees on contact!
+        for (const tr of S.trees) if (tr.state === 'stand' && Math.hypot(tr.x - u.x, tr.z - u.z) < 5.5) { tr.state = 'fall'; tr.fallDir = u.rotY; S.destroyedTrees++; natureDirty = true; }
+        if (u.fireCd <= 0) {
+          u.fireCd = 0.65; sfx.boom(0.85);
+          const shots = Math.min(3, S.upg.tankMulti);
+          for (let s = 0; s < shots; s++) {
+            const spread = (s - (shots - 1) * 0.5) * 0.08;
+            const ang = Math.atan2(dx, dz) + spread;
+            const vx = Math.sin(ang), vz = Math.cos(ang);
+            const sh = new THREE.Mesh(boxGeo, shellMat); sh.scale.set(0.65, 0.65, 2.2);
+            sh.position.set(u.x + vx * 5.5, u.y + 2.3, u.z + vz * 5.5); sh.rotation.y = Math.atan2(-vx, -vz);
+            fxGroup.add(sh);
+            S.shells.push({ mesh: sh, vx: vx * 130, vy: 2.0, vz: vz * 130, life: 1.5 });
+          }
+        }
       }
     }
 
-    // F-22 Stealth Jets
-    for (let i = S.jets.length - 1; i >= 0; i--) {
-      const j = S.jets[i]; j.life -= dt;
-      j.x += j.dx * 150 * dt; j.z += j.dz * 150 * dt;
-      j.mesh.position.set(j.x, 44, j.z);
-      if (!j.dropped && Math.hypot(j.x - j.tx, j.z - j.tz) < 55) {
-        j.dropped = true;
-        for (let k = 0; k < 9; k++) {
-          const mm = new THREE.Mesh(boxGeo, missileMat);
-          mm.scale.set(0.6, 0.6, 2.4);
-          mm.position.set(j.x + (Math.random() - 0.5) * 8, 42, j.z + (Math.random() - 0.5) * 8);
-          fxGroup.add(mm);
-          const tx = j.tx + (Math.random() - 0.5) * 48, tz = j.tz + (Math.random() - 0.5) * 48;
-          const dx = tx - mm.position.x, dy = -42, dz = tz - mm.position.z, d = Math.hypot(dx, dy, dz);
-          S.missiles.push({ mesh: mm, vx: (dx / d) * 105, vy: (dy / d) * 105, vz: (dz / d) * 105 });
-        }
+    // Projectiles: Tank Shells, Jet Missiles, Sword Rains, Tactical Nukes
+    for (let i = S.shells.length - 1; i >= 0; i--) {
+      const s = S.shells[i]; s.life -= dt;
+      s.mesh.position.x += s.vx * dt; s.mesh.position.y += s.vy * dt; s.mesh.position.z += s.vz * dt; s.vy -= 12 * dt;
+      const gh = getTerrainH(s.mesh.position.x, s.mesh.position.z);
+      let hit = s.mesh.position.y <= gh + 0.5;
+      if (!hit) queryGrid(s.mesh.position.x, s.mesh.position.z, 4, (zb) => { if (!zb.dead && Math.hypot(zb.x - s.mesh.position.x, zb.z - s.mesh.position.z) < 3.5) hit = true; });
+      if (hit || s.life <= 0) {
+        if (hit) aoeDestruction(s.mesh.position.x, s.mesh.position.z, 15, 420, 28, 0xff681a, true, 1.8, true);
+        fxGroup.remove(s.mesh); S.shells.splice(i, 1);
       }
-      if (j.life <= 0) { entityGroup.remove(j.mesh); S.jets.splice(i, 1); }
     }
-
-    // Missiles
     for (let i = S.missiles.length - 1; i >= 0; i--) {
       const m = S.missiles[i];
       m.mesh.position.x += m.vx * dt; m.mesh.position.y += m.vy * dt; m.mesh.position.z += m.vz * dt;
-      if (m.mesh.position.y <= 0.5) {
-        sfx.boom(1.0); S.camShake = Math.max(S.camShake, 0.42);
-        triggerFlash(m.mesh.position.x, 6, m.mesh.position.z, 0xff6e1e, 32, 0.18);
-        spawnRing(m.mesh.position.x, m.mesh.position.z, 16, 0xd8b892);
-        aoeBlast(m.mesh.position.x, m.mesh.position.z, 16, 520, 30, 0xff5a18, true, true);
+      if (m.mesh.position.y <= getTerrainH(m.mesh.position.x, m.mesh.position.z) + 0.6) {
+        sfx.boom(1.0); S.camShake = Math.max(S.camShake, 0.45);
+        spawnRing(m.mesh.position.x, m.mesh.position.z, 20, 0xd8b892);
+        aoeDestruction(m.mesh.position.x, m.mesh.position.z, 20, 560, 32, 0xff5a18, true, 2.4, true);
         fxGroup.remove(m.mesh); S.missiles.splice(i, 1);
       }
     }
-
-    // Shells & Bullets (Spatial-Hash fast collision!)
-    for (let i = S.shells.length - 1; i >= 0; i--) {
-      const s = S.shells[i]; s.life -= dt;
-      s.mesh.position.x += s.vx * dt; s.mesh.position.y += s.vy * dt; s.mesh.position.z += s.vz * dt;
-      let hit = false;
-      queryGrid(s.mesh.position.x, s.mesh.position.z, s.cannon ? 4.0 : 2.2, (zb) => {
-        if (hit || zb.dead) return;
-        if (Math.hypot(s.mesh.position.x - zb.x, s.mesh.position.y - (zb.y + 1), s.mesh.position.z - zb.z) < zb.r + (s.cannon ? 2.4 : 1.1)) {
-          if (s.cannon) aoeBlast(s.mesh.position.x, s.mesh.position.z, 11.5, s.dmg, 26, 0xff681a, false, true);
-          else {
-            zb.hp -= s.dmg;
-            if (Math.random() < 0.35) spawnBloodDroplet(zb.x, zb.y + 1.1, zb.z, 12);
-            if (zb.hp <= 0) { killZombie(zb, 14, 2); addKills(1); }
-          }
-          hit = true;
-        }
-      });
-      if (!hit) {
-        for (let bIdx = S.bosses.length - 1; bIdx >= 0; bIdx--) {
-          const b = S.bosses[bIdx];
-          if (Math.hypot(s.mesh.position.x - b.x, s.mesh.position.z - b.z) < b.r) {
-            b.hp -= s.dmg;
-            if (b.hp <= 0) destroyBoss(bIdx);
-            hit = true; break;
-          }
-        }
-      }
-      if (hit || s.life <= 0) { fxGroup.remove(s.mesh); S.shells.splice(i, 1); }
-    }
-
-    // Nukes
-    for (let i = S.nukes.length - 1; i >= 0; i--) {
-      const nk = S.nukes[i]; nk.y -= 82 * dt; nk.mesh.position.y = nk.y;
-      if (nk.y <= 1) {
-        sfx.nuke(); S.nukeFlash = 0.92; S.camShake = 2.4;
-        triggerFlash(nk.x, 32, nk.z, 0xff9a34, 95, 1.4);
-        spawnMushroom(nk.x, nk.z);
-        spawnRing(nk.x, nk.z, 82, 0xe8c498);
-        spawnDecal(nk.x, nk.z, 42, 'crater');
-        aoeBlast(nk.x, nk.z, 78, 4800, 56, 0xff6418, true, true);
-        fxGroup.remove(nk.mesh); S.nukes.splice(i, 1);
-      }
-    }
-
-    for (let i = S.mushrooms.length - 1; i >= 0; i--) {
-      const m = S.mushrooms[i]; m.life -= dt;
-      const p = 1 - Math.max(0, m.life / m.maxL);
-      m.mesh.scale.setScalar(0.28 + Math.pow(p, 0.45) * 1.65);
-      m.mesh.rotation.y += dt * 0.4;
-      if (m.life <= 0) { fxGroup.remove(m.mesh); S.mushrooms.splice(i, 1); }
-    }
-
     for (let i = S.rains.length - 1; i >= 0; i--) {
       const sr = S.rains[i]; sr.life -= dt;
       for (const b of sr.blades) {
         if (!b.hit) {
-          b.y -= 88 * dt; b.mesh.position.y = Math.max(0.5, b.y);
-          if (b.y <= 0.6) { b.hit = true; aoeBlast(b.x, b.z, 6.2, 280, 20, 0xff8028, true, false); }
+          b.y -= 95 * dt; b.mesh.position.y = b.y;
+          if (b.y <= getTerrainH(b.x, b.z) + 0.8) { b.hit = true; aoeDestruction(b.x, b.z, 9, 280 * S.upg.swordPow, 22, 0x38e8b0, true, 0.6, true); }
         }
       }
       if (sr.life <= 0) { for (const b of sr.blades) fxGroup.remove(b.mesh); S.rains.splice(i, 1); }
     }
-
-    // 22m Kaiju Mechs
-    for (let i = S.mechs.length - 1; i >= 0; i--) {
-      const m = S.mechs[i]; m.life -= dt;
-      if (!m.land) {
-        m.y -= 145 * dt;
-        if (m.y <= 0) {
-          m.y = 0; m.land = true; sfx.boom(2.0); S.camShake = 1.5;
-          spawnRing(m.x, m.z, 34, 0xd4c2a8);
-          aoeBlast(m.x, m.z, 30, 1400, 38, 0xff6e1e, true, true);
-        }
-        m.mesh.position.set(m.x, m.y, m.z);
-      } else {
-        let tx = m.x * 1.15, tz = m.z * 1.15;
-        if (S.bosses.length > 0) { tx = S.bosses[0].x; tz = S.bosses[0].z; }
-        else {
-          let bd = 120;
-          queryGrid(m.x, m.z, 90, (zb) => {
-            if (!zb.dead) { const d = Math.hypot(zb.x - m.x, zb.z - m.z); if (d < bd) { bd = d; tx = zb.x; tz = zb.z; } }
-          });
-        }
-        const dx = tx - m.x, dz = tz - m.z, d = Math.hypot(dx, dz);
-        if (d > 10) {
-          m.x = Math.max(-MAP_HALF + 10, Math.min(MAP_HALF - 10, m.x + (dx / d) * 14 * dt));
-          m.z = Math.max(-MAP_HALF + 10, Math.min(MAP_HALF - 10, m.z + (dz / d) * 14 * dt));
-          m.step += dt * 4.8;
-        }
-        m.mesh.position.set(m.x, Math.abs(Math.sin(m.step)) * 0.9, m.z);
-        if (d > 0.3) m.mesh.rotation.y = Math.atan2(-dx, -dz);
-
-        let st = 0;
-        queryGrid(m.x, m.z, 9, (zb) => {
-          if (!zb.dead && zb.type !== 'flyer' && Math.hypot(zb.x - m.x, zb.z - m.z) < 7.5 + zb.r) {
-            killZombie(zb, 24, 2); st++;
-          }
-        });
-        addKills(st);
-
-        m.bCd -= dt;
-        if (m.bCd <= 0) { m.bCd = 2.8; m.bT = 1.0; sfx.roar(); triggerFlash(m.x, 12, m.z, 0xff922e, 45, 0.7); }
-        if (m.bT > 0) {
-          m.bT -= dt;
-          const bx = -Math.sin(m.mesh.rotation.y), bz = -Math.cos(m.mesh.rotation.y);
-          for (let s = 1; s <= 6; s++) {
-            spawnFireball(m.x + bx * s * 10, 9, m.z + bz * s * 10, 2.6, 0xff7820);
-            aoeBlast(m.x + bx * s * 10, m.z + bz * s * 10, 8.5, 300 * dt * 14, 24, 0xff6e1a, true, false);
-          }
-        }
+    for (let i = S.nukes.length - 1; i >= 0; i--) {
+      const nk = S.nukes[i]; nk.y -= 95 * dt; nk.mesh.position.y = nk.y;
+      if (nk.y <= getTerrainH(nk.x, nk.z) + 1.5) {
+        sfx.nuke(); S.nukeFlash = 0.92; S.camShake = 2.6;
+        triggerFlash(nk.x, 45, nk.z, 0xff9a34, 120, 1.5);
+        spawnMushroom(nk.x, nk.z);
+        spawnRing(nk.x, nk.z, 105, 0xe8c498);
+        aoeDestruction(nk.x, nk.z, 95, 5800, 62, 0xff6418, true, 7.5, true);
+        fxGroup.remove(nk.mesh); S.nukes.splice(i, 1);
       }
-      if (m.life <= 0) { entityGroup.remove(m.mesh); S.mechs.splice(i, 1); }
     }
 
-    // ==================== 2,400+ ZOMBIES 360° MULTI-INTERSECTION NAVIGATION ====================
+    // ==================== 3,400+ ZOMBIES FREE-ROAM & AGGRO SWARM AI ====================
     const typeCounts = {};
     for (const t of ZOMBIE_TYPES) typeCounts[t] = 0;
 
     for (let i = S.zombies.length - 1; i >= 0; i--) {
       const zb = S.zombies[i];
       if (zb.dead) { S.zombies.splice(i, 1); continue; }
-      if (zb.atkCd > 0) zb.atkCd -= dt;
-      zb.specialCd -= dt;
-
-      // Smart street-grid steering toward Central Citadel (0,0) — avoids building blocks cleanly!
-      let gx = 0, gz = 0;
-      if (S.mapId === 'city' && zb.type !== 'flyer') {
-        const ax = Math.abs(zb.x), az = Math.abs(zb.z);
-        if (ax > 26 && az > 26) {
-          // On a cross-street: steer toward nearest main avenue (x=0 or z=0) first!
-          if (ax < az) { gx = 0; gz = zb.z; }
-          else { gx = zb.x; gz = 0; }
-        }
-      }
-      const dx = gx - zb.x, dz = gz - zb.z;
-      const distGoal = Math.max(0.1, Math.hypot(dx, dz));
-      const wobble = Math.sin(S.elapsed * 1.4 + zb.ph) * 0.14;
-      let vx = (dx / distGoal - (dz / distGoal) * wobble) * zb.spd;
-      let vz = (dz / distGoal + (dx / distGoal) * wobble) * zb.spd;
-
-      // Necromancer summons fresh zombies around itself!
-      if (zb.type === 'necro' && zb.specialCd <= 0 && S.zombies.length < 2350) {
-        zb.specialCd = 5.5;
-        for (let k = 0; k < 5; k++) {
-          spawnZombie(k % 2 === 0 ? 'walker' : 'sprinter', zb.x + (Math.random() - 0.5) * 10, zb.z + (Math.random() - 0.5) * 10);
-        }
-        spawnSmoke(zb.x, 1.5, zb.z, 6, true, 1.1);
+      if (zb.burning > 0) {
+        zb.burning -= dt; zb.hp -= 45 * S.upg.fireDmg * dt;
+        if (zb.hp <= 0) { killZombie(zb, 14, 2, true); addKills(1); continue; }
       }
 
-      // Crawler leaves continuous bloody smear trails!
-      if (zb.type === 'crawler') {
-        zb.trailT -= dt;
-        if (zb.trailT <= 0) { zb.trailT = 0.85; spawnDecal(zb.x, zb.z, 1.6, 'blood'); }
+      // Zombies wander in huge hordes across the 1,600m world; if an invasion unit comes within 130m, swarm toward it!
+      let vx = Math.sin(S.elapsed * 0.4 + zb.ph) * zb.spd * 0.35;
+      let vz = Math.cos(S.elapsed * 0.35 + zb.ph) * zb.spd * 0.35;
+      let nearest = null, nd = 135;
+      for (let u = 0; u < S.units.length; u++) {
+        const un = S.units[u];
+        if (un.type === 'jet') continue;
+        const d = Math.hypot(un.x - zb.x, un.z - zb.z);
+        if (d < nd) { nd = d; nearest = un; }
+      }
+      if (nearest) {
+        vx = ((nearest.x - zb.x) / Math.max(1, nd)) * zb.spd;
+        vz = ((nearest.z - zb.z) / Math.max(1, nd)) * zb.spd;
       }
 
-      // Spitter lobs acid globs at turrets from 38m range!
-      if (zb.type === 'spitter' && zb.specialCd <= 0 && S.acidGlobs.length < 24) {
-        for (const d of S.defs) {
-          if (Math.hypot(d.x - zb.x, d.z - zb.z) < 42) {
-            zb.specialCd = 3.8;
-            const g = new THREE.Mesh(sphereGeo, acidGlobMat);
-            g.scale.setScalar(0.45); g.position.set(zb.x, 1.8, zb.z); fxGroup.add(g);
-            S.acidGlobs.push({ mesh: g, vx: (d.x - zb.x) * 0.9, vy: 11.5, vz: (d.z - zb.z) * 0.9 });
-            break;
-          }
-        }
-      }
-
-      if (zb.type === 'flyer') {
-        zb.x += vx * dt; zb.z += vz * dt;
-        zb.y = zb.baseY + Math.sin(S.elapsed * 6 + zb.ph) * 1.4;
-      } else {
-        const nx = zb.x + vx * dt, nz = zb.z + vz * dt;
-        let blk = null;
-        for (let j = 0; j < S.defs.length; j++) {
-          const d = S.defs[j];
-          if (d.type === 'launchpad' || d.type === 'grinder') continue;
-          if (Math.hypot(nx - d.x, nz - d.z) < Math.max(d.hw, d.hd) + zb.r) { blk = d; break; }
-        }
-        if (blk) {
-          if (zb.type === 'leaper' && blk.type === 'wall') {
-            if (zb.jumpY <= 0.01 && zb.jumpV <= 0) zb.jumpV = 10.5;
-            zb.x = nx; zb.z = nz;
-          } else if (zb.type === 'bomber') {
-            blk.hp -= zb.dmg; sfx.boom(1.2); S.camShake = Math.max(S.camShake, 0.45); S.bloodVig = Math.max(S.bloodVig, 0.42);
-            killZombie(zb, 24, 3); continue;
-          } else if (zb.atkCd <= 0) { zb.atkCd = 0.72; blk.hp -= zb.dmg; }
-        } else {
-          zb.x = nx; zb.z = nz;
-        }
-        if (zb.jumpY > 0 || zb.jumpV > 0) { zb.jumpY += zb.jumpV * dt; zb.jumpV -= 24 * dt; if (zb.jumpY < 0) { zb.jumpY = 0; zb.jumpV = 0; } }
-        zb.y = zb.jumpY;
-      }
-
+      zb.x = Math.max(-WORLD_HALF + 15, Math.min(WORLD_HALF - 15, zb.x + vx * dt));
+      zb.z = Math.max(-WORLD_HALF + 15, Math.min(WORLD_HALF - 15, zb.z + vz * dt));
       zb.rotY = Math.atan2(-vx, -vz);
+      const th = getTerrainH(zb.x, zb.z);
+      zb.y = zb.type === 'flyer' ? th + 14 + Math.sin(S.elapsed * 6 + zb.ph) * 2.0 : th;
 
-      // Attack Central Citadel!
-      const distCit = Math.hypot(zb.x, zb.z);
-      if (distCit < CITADEL_R + zb.r + 1.0) {
-        const push = (CITADEL_R + zb.r + 1.0) / Math.max(0.1, distCit);
-        zb.x *= push; zb.z *= push;
-        if (zb.atkCd <= 0) {
-          zb.atkCd = 0.75; S.gateHp -= zb.dmg * 0.42;
-          S.camShake = Math.max(S.camShake, 0.16); S.bloodVig = Math.max(S.bloodVig, 0.42);
-          if (S.gateHp <= 0) {
-            S.gateHp = 0; S.over = true;
-            $('go-summary').textContent = `中央堡垒在第 ${S.wave} 波沦陷！累计肢解击杀 ${S.kills.toLocaleString()} 只丧尸！`;
-            $('gameover-overlay').classList.remove('hidden');
-          }
-        }
-      }
-
-      // Write matrix to GPU InstancedMesh batch!
       const idx = typeCounts[zb.type];
       if (idx < Z_CAP[zb.type]) {
-        const bob = zb.type === 'flyer' || zb.type === 'crawler' ? 0 : Math.abs(Math.sin(S.elapsed * (zb.type === 'sprinter' ? 16 : 10) + zb.ph)) * 0.22;
+        const bob = zb.type === 'flyer' || zb.type === 'crawler' ? 0 : Math.abs(Math.sin(S.elapsed * 11 + zb.ph)) * 0.22;
         dummy.position.set(zb.x, zb.y + bob, zb.z);
-        dummy.rotation.set(0, zb.rotY, zb.type === 'crawler' ? 0 : Math.sin(S.elapsed * 9 + zb.ph) * 0.08);
+        dummy.rotation.set(0, zb.rotY, 0);
         dummy.scale.setScalar(1);
         dummy.updateMatrix();
         zInst[zb.type].setMatrixAt(idx, dummy.matrix);
         typeCounts[zb.type] = idx + 1;
       }
     }
+    for (const t of ZOMBIE_TYPES) { zInst[t].count = typeCounts[t]; zInst[t].instanceMatrix.needsUpdate = true; }
 
-    for (const t of ZOMBIE_TYPES) {
-      zInst[t].count = typeCounts[t];
-      zInst[t].instanceMatrix.needsUpdate = true;
+    // Roaming 32m-44m Colossal Titan Bosses
+    for (const b of S.bosses) {
+      let target = S.units.find((u) => u.type !== 'jet');
+      if (target) {
+        const dx = target.x - b.x, dz = target.z - b.z, d = Math.max(1, Math.hypot(dx, dz));
+        b.x += (dx / d) * b.spd * dt; b.z += (dz / d) * b.spd * dt; b.stepT += dt * 3;
+        b.mesh.rotation.y = Math.atan2(-dx, -dz);
+      }
+      b.mesh.position.set(b.x, getTerrainH(b.x, b.z) + Math.abs(Math.sin(b.stepT)) * 1.2, b.z);
     }
 
-    // 3 Colossal Skyscraper-Tall Titan Bosses (32m / 38m / 44m!)
-    for (let i = S.bosses.length - 1; i >= 0; i--) {
-      const b = S.bosses[i];
-      const dist = Math.max(0.1, Math.hypot(b.x, b.z));
-      const dx = -b.x / dist, dz = -b.z / dist;
-      if (dist > CITADEL_R + b.r) {
-        b.x += dx * b.spd * dt; b.z += dz * b.spd * dt;
-        b.stepT += dt * 3.0;
-      } else {
-        S.gateHp -= b.dmg * dt;
-        S.bloodVig = Math.max(S.bloodVig, 0.65);
-        if (S.gateHp <= 0) {
-          S.gateHp = 0; S.over = true;
-          $('go-summary').textContent = `${b.name} 踏平了中央堡垒！累计肢解击杀 ${S.kills.toLocaleString()} 只丧尸！`;
-          $('gameover-overlay').classList.remove('hidden');
-        }
-      }
-      b.mesh.position.set(b.x, Math.abs(Math.sin(b.stepT)) * 1.4, b.z);
-      b.mesh.rotation.y = Math.atan2(-dx, -dz);
-
-      // Crush defenses underfoot + periodic shockwave ground slam!
-      for (const d of S.defs) if (Math.hypot(d.x - b.x, d.z - b.z) < b.r + 3.5) d.hp -= 260 * dt;
-      b.slamCd -= dt;
-      if (b.slamCd <= 0) {
-        b.slamCd = 4.2;
-        sfx.boom(1.6); S.camShake = Math.max(S.camShake, 0.85);
-        spawnRing(b.x, b.z, b.r * 2.2, 0xc8b49a);
-        spawnSmoke(b.x, 3, b.z, 18, false, 2.2);
-      }
-    }
-
-    // Flying Dismembered Gore Parts -> Bounce, Splash Blood Sea, & Settle PERMANENTLY into 3D Corpse Piles (NEVER DISAPPEAR!)
-    const fCounts = {};
-    for (const g of GIB_TYPES) fCounts[g] = 0;
-
+    // Flying Gibs -> Permanent Stacked Corpse Piles!
+    const fCounts = {}; for (const g of GIB_TYPES) fCounts[g] = 0;
     for (let i = S.gibs.length - 1; i >= 0; i--) {
       const g = S.gibs[i]; g.life -= dt;
-      g.x += g.vx * dt; g.y += g.vy * dt; g.z += g.vz * dt;
-      g.vy -= 36 * dt; g.rx += g.sx * dt; g.rz += g.sz * dt;
-      const fl = (S.mapId === 'bridge' && !isOnBridgeDeck(g.x, g.z)) ? -18 : 0.16;
+      g.x += g.vx * dt; g.y += g.vy * dt; g.z += g.vz * dt; g.vy -= 36 * dt; g.rx += g.sx * dt; g.rz += g.sz * dt;
+      const fl = getTerrainH(g.x, g.z) + 0.16;
       if (g.y < fl) {
-        g.y = fl; g.vy *= -0.32; g.vx *= 0.54; g.vz *= 0.54; g.sx *= 0.5; g.sz *= 0.5; g.bounces++;
-        if (g.bounces <= 2 && fl > -1) paintBloodSea(g.x, g.z, 1.8 + Math.random() * 1.4, 2);
-        if ((g.bounces >= 2 && Math.abs(g.vy) < 1.5 && fl > -1) || (g.life <= 0 && fl > -1)) {
+        g.y = fl; g.vy *= -0.32; g.vx *= 0.54; g.vz *= 0.54; g.bounces++;
+        if (g.bounces === 1) paintSurface(g.x, g.z, 2.2, 'blood', 2);
+        if ((g.bounces >= 2 && Math.abs(g.vy) < 1.6) || g.life <= 0) {
           addPermanentGib(g.type, g.x, g.z, g.rx, g.ry, g.rz, g.s);
           S.gibs.splice(i, 1); continue;
         }
       }
-      if (g.life <= 0) {
-        if (fl > -1) addPermanentGib(g.type, g.x, g.z, g.rx, g.ry, g.rz, g.s);
-        S.gibs.splice(i, 1); continue;
-      }
+      if (g.life <= 0) { addPermanentGib(g.type, g.x, g.z, g.rx, g.ry, g.rz, g.s); S.gibs.splice(i, 1); continue; }
       const idx = fCounts[g.type];
       if (idx < 360) {
         dummy.position.set(g.x, g.y, g.z); dummy.rotation.set(g.rx, g.ry, g.rz); dummy.scale.setScalar(g.s); dummy.updateMatrix();
-        flyGibInst[g.type].setMatrixAt(idx, dummy.matrix);
-        fCounts[g.type] = idx + 1;
+        flyGibInst[g.type].setMatrixAt(idx, dummy.matrix); fCounts[g.type] = idx + 1;
       }
     }
-    for (const g of GIB_TYPES) {
-      flyGibInst[g].count = fCounts[g];
-      flyGibInst[g].instanceMatrix.needsUpdate = true;
-    }
+    for (const g of GIB_TYPES) { flyGibInst[g].count = fCounts[g]; flyGibInst[g].instanceMatrix.needsUpdate = true; }
 
-    // Juicy 2,200-Instance 3D Glossy Blood Globs & Spurting Jets (every drop splashes onto the Sea of Blood!)
+    // Flying Concrete Rubble from Collapsing Skyscrapers
+    let rc = 0;
+    for (let i = S.rubble.length - 1; i >= 0; i--) {
+      const rb = S.rubble[i]; rb.life -= dt;
+      rb.x += rb.vx * dt; rb.y += rb.vy * dt; rb.z += rb.vz * dt; rb.vy -= 30 * dt; rb.rx += rb.sx * dt; rb.rz += rb.sz * dt;
+      const fl = getTerrainH(rb.x, rb.z) + 0.5;
+      if (rb.y < fl) { rb.y = fl; rb.vy *= -0.25; rb.vx *= 0.5; rb.vz *= 0.5; }
+      if (rb.life <= 0) { S.rubble.splice(i, 1); continue; }
+      if (rc < RUBBLE_CAP) {
+        dummy.position.set(rb.x, rb.y, rb.z); dummy.rotation.set(rb.rx, rb.ry, rb.rz); dummy.scale.setScalar(rb.s); dummy.updateMatrix();
+        rubbleInst.setMatrixAt(rc++, dummy.matrix);
+      }
+    }
+    rubbleInst.count = rc; rubbleInst.instanceMatrix.needsUpdate = true;
+
+    // 2,200 Glossy Blood Globs splashing onto 2048px terrain Sea-of-Blood!
     let globCount = 0;
     for (let i = S.bloodGlobs.length - 1; i >= 0; i--) {
       const b = S.bloodGlobs[i]; b.life -= dt;
       b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; b.vy -= 36 * dt;
-      if (b.y <= 0.10) {
-        paintBloodSea(b.x, b.z, 0.9 + b.s * 0.95, 1);
-        S.bloodLiters += 0.35;
+      if (b.y <= getTerrainH(b.x, b.z) + 0.12) {
+        paintSurface(b.x, b.z, 1.4 + b.s, 'blood', 1); S.bloodLiters += 0.4;
         S.bloodGlobs.splice(i, 1); continue;
       }
       if (b.life <= 0) { S.bloodGlobs.splice(i, 1); continue; }
       if (globCount < BLOOD_GLOB_CAP) {
-        dummy.position.set(b.x, b.y, b.z);
-        dummy.rotation.set(0, Math.atan2(b.vx, b.vz), 0);
-        // Stretch glob along flight velocity for high-pressure arterial jet look!
-        dummy.scale.set(b.s * 0.85, b.s * 0.85, b.s * 2.2);
-        dummy.updateMatrix();
+        dummy.position.set(b.x, b.y, b.z); dummy.rotation.set(0, Math.atan2(b.vx, b.vz), 0); dummy.scale.set(b.s * 0.85, b.s * 0.85, b.s * 2.2); dummy.updateMatrix();
         bloodGlobInst.setMatrixAt(globCount++, dummy.matrix);
       }
     }
-    bloodGlobInst.count = globCount;
-    bloodGlobInst.instanceMatrix.needsUpdate = true;
+    bloodGlobInst.count = globCount; bloodGlobInst.instanceMatrix.needsUpdate = true;
 
-    // Instant juicy crimson "爆浆" pop globes
     for (let i = S.bloodPops.length - 1; i >= 0; i--) {
       const bp = S.bloodPops[i]; bp.life -= dt;
-      const p = 1 - Math.max(0, bp.life / bp.maxL);
-      bp.mesh.scale.setScalar(bp.maxR * (0.25 + p * 0.95));
+      bp.mesh.scale.setScalar(bp.maxR * (0.25 + (1 - Math.max(0, bp.life / bp.maxL)) * 0.95));
       if (bp.life <= 0) { fxGroup.remove(bp.mesh); S.bloodPops.splice(i, 1); }
     }
-
-    // Flush persistent 2048x2048 Sea-of-Blood canvas to GPU smoothly (up to 16Hz)
-    bloodFlushTimer -= dt;
-    if (bloodTexDirty && bloodFlushTimer <= 0) {
-      bloodTex.needsUpdate = true;
-      bloodTexDirty = false;
-      bloodFlushTimer = 0.06;
+    for (let i = S.mushrooms.length - 1; i >= 0; i--) {
+      const m = S.mushrooms[i]; m.life -= dt;
+      m.mesh.scale.setScalar(0.3 + Math.pow(1 - Math.max(0, m.life / m.maxL), 0.45) * 1.65); m.mesh.rotation.y += dt * 0.4;
+      if (m.life <= 0) { fxGroup.remove(m.mesh); S.mushrooms.splice(i, 1); }
     }
-
-    // Smoke & VFX updates
     for (let i = S.smokePuffs.length - 1; i >= 0; i--) {
       const sm = S.smokePuffs[i]; sm.life -= dt;
       sm.mesh.position.x += sm.vx * dt; sm.mesh.position.y += sm.vy * dt; sm.mesh.position.z += sm.vz * dt;
-      const p = 1 - Math.max(0, sm.life / sm.maxL);
-      sm.mesh.scale.setScalar(sm.maxS * (0.4 + p * 1.4));
-      sm.mat.opacity = sm.baseOp * (1 - p);
+      const p = 1 - Math.max(0, sm.life / sm.maxL); sm.mesh.scale.setScalar(sm.maxS * (0.4 + p * 1.4)); sm.mat.opacity = sm.baseOp * (1 - p);
       if (sm.life <= 0) { fxGroup.remove(sm.mesh); sm.mat.dispose(); S.smokePuffs.splice(i, 1); }
     }
     for (let i = S.fireballs.length - 1; i >= 0; i--) {
-      const f = S.fireballs[i]; f.life -= dt; f.mesh.position.y += dt * 4.2;
-      const p = 1 - Math.max(0, f.life / f.maxL);
-      f.mesh.scale.setScalar(f.maxS * (p < 0.35 ? p / 0.35 : Math.max(0.05, 1 - (p - 0.35) * 1.25)));
+      const f = S.fireballs[i]; f.life -= dt; f.mesh.position.y += dt * 4.5;
+      const p = 1 - Math.max(0, f.life / f.maxL); f.mesh.scale.setScalar(f.maxS * (p < 0.35 ? p / 0.35 : Math.max(0.05, 1 - (p - 0.35) * 1.25)));
       if (f.life <= 0) { fxGroup.remove(f.mesh); S.fireballs.splice(i, 1); }
     }
     for (let i = S.rings.length - 1; i >= 0; i--) {
-      const r = S.rings[i]; r.life -= dt;
-      const p = 1 - Math.max(0, r.life / r.maxL);
-      r.mesh.scale.setScalar(1.8 + p * r.maxR);
+      const r = S.rings[i]; r.life -= dt; r.mesh.scale.setScalar(2.0 + (1 - Math.max(0, r.life / r.maxL)) * r.maxR);
       if (r.life <= 0) { fxGroup.remove(r.mesh); S.rings.splice(i, 1); }
     }
-    for (let i = S.bolts.length - 1; i >= 0; i--) {
-      S.bolts[i].life -= dt;
-      if (S.bolts[i].life <= 0) { fxGroup.remove(S.bolts[i].mesh); S.bolts.splice(i, 1); }
+
+    // Flush 2048px blood/ash terrain texture & 3D crater vertex normals smoothly!
+    surfFlushTimer -= rawDt;
+    if (surfDirty && surfFlushTimer <= 0) { surfTex.needsUpdate = true; surfDirty = false; surfFlushTimer = 0.065; }
+    terrainNormTimer -= rawDt;
+    if (terrainGeoDirty && terrainNormTimer <= 0) {
+      terrainGeo.attributes.position.needsUpdate = true;
+      terrainGeo.computeVertexNormals();
+      terrainGeoDirty = false; terrainNormTimer = 0.16;
     }
 
-    // HUD sync
-    const gp = Math.max(0, Math.round((S.gateHp / S.gateMax) * 100));
-    $('gate-fill').style.width = gp + '%'; $('gate-hp').textContent = gp + '%';
-    $('wave-num').textContent = 'WAVE ' + S.wave;
+    // Rival AI Leaderboard simulation & HUD update
+    for (const r of S.rivals) r.kills += r.rate * dt * (0.75 + Math.random() * 0.55);
+    lbTimer -= rawDt;
+    if (lbTimer <= 0) {
+      lbTimer = 0.4;
+      const all = [...S.rivals.map((r) => ({ name: r.name, kills: Math.floor(r.kills), me: false })), { name: '⭐ 我', kills: S.kills, me: true }];
+      all.sort((a, b) => b.kills - a.kills);
+      $('lb-rows').innerHTML = all.map((r, i) => `<div class="lb-row ${r.me ? 'me' : ''}"><span>#${i + 1} ${r.name}</span><span>${r.kills.toLocaleString()}</span></div>`).join('');
+    }
+
+    const mm = String(Math.floor(S.timeLeft / 60)).padStart(2, '0');
+    const ss = String(Math.floor(S.timeLeft % 60)).padStart(2, '0');
+    $('timer-val').textContent = `${mm}:${ss}`;
+    $('kills-val').textContent = S.kills.toLocaleString();
     $('funds-val').textContent = '$' + Math.floor(S.funds).toLocaleString();
     $('swarm-val').textContent = String(S.zombies.length + S.bosses.length);
-    $('kills-val').textContent = S.kills.toLocaleString();
-    $('decal-val').textContent = `🩸${Math.floor(S.bloodLiters).toLocaleString()}L · 尸山${S.permCorpseTotal.toLocaleString()}`;
-    $('perf-val').textContent = `${fps} FPS`;
-    if (S.bosses.length > 0) {
-      const b = S.bosses[0];
-      $('boss-bar').classList.remove('hidden');
-      const bp = Math.max(0, Math.round((b.hp / b.maxHp) * 100));
-      $('boss-fill').style.width = bp + '%';
-      document.querySelector('#boss-bar .boss-head span').textContent = `☠ ${b.name} (${S.bosses.length}头在场)`;
-      $('boss-hp-text').textContent = `${bp}% (${Math.max(0, Math.ceil(b.hp)).toLocaleString()})`;
-    } else $('boss-bar').classList.add('hidden');
-    for (const k in S.cd) {
-      const el = $('cd-' + k);
-      if (el && TOOLS[k].cd) el.style.width = Math.min(100, (S.cd[k] / TOOLS[k].cd) * 100) + '%';
-    }
+    $('dest-val').textContent = `${S.destroyedBlds}楼 · ${S.destroyedTrees}树`;
+    $('gore-val').textContent = `${Math.floor(S.bloodLiters).toLocaleString()}L · ${S.permCorpses.toLocaleString()}`;
+    $('perf-val').textContent = String(fps);
+    $('lv-label').textContent = `军团等级 LV.${S.level}`;
+    $('xp-text').textContent = `再屠杀 ${Math.max(0, S.xpNext - S.xp)} 只触发【肉鸽三选一进化】`;
+    $('xp-fill').style.width = Math.min(100, (S.xp / S.xpNext) * 100) + '%';
+    $('draft-cost').textContent = '$' + S.draftCost;
+    $('btn-draft').disabled = S.funds < S.draftCost;
   }
 
   composer.render();
 }
 
-// ==================== 8. BOOTSTRAP ====================
+// ==================== 12. BOOTSTRAP ====================
 assets.loadAll((pct) => {
   $('load-fill').style.width = Math.round(pct * 100) + '%';
-  $('load-status').textContent = `加载 12 种雕刻高模丧尸 + 3 头 44m 摩天楼巨型尸王 + 480m 多路口城区... ${Math.round(pct * 100)}%`;
+  $('load-status').textContent = `加载 1,600m 随机可破坏世界 + 12 种丧尸 + 6 大自动王牌军团... ${Math.round(pct * 100)}%`;
 }).then(() => {
   initInstancedMeshes();
-  buildMap('city');
-  selectTool('grinder');
-  $('load-status').textContent = '✅ 2,400+ GPU 实例化尸海 · 12 种丧尸 + 44m 尸神 · 480m 9路口战区已就绪！';
-  const btn = $('btn-start');
-  btn.disabled = false;
-  btn.textContent = '🔥 进入 480m 失陷大都会 · 迎战千尸狂潮';
+  generateRandomWorld(mapSeed);
+  renderStarterCards();
+  $('load-status').textContent = '✅ 1,600m×1,600m 随机开放世界（3,100+ 丧尸 + 6 座城镇 + 560 森林 + 可燃草海）已生成！';
   requestAnimationFrame(tick);
 });

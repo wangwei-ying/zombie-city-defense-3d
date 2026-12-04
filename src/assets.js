@@ -8,12 +8,11 @@ export const ZOMBIE_TYPES = [
 
 export const GIB_TYPES = ['gib_head', 'gib_torso', 'gib_limb', 'gore_gib'];
 
+export const ENV_INST_KEYS = ['tree_pine', 'tree_oak', 'grass_tuft'];
+
 const HERO_MODELS = [
   'boss_butcher', 'boss_behemoth', 'boss_colossus',
-  'tank_m1a2', 'fighter_jet', 'kaiju_mech',
-  'wall_barricade', 'trap_launchpad',
-  'trap_grinder_base', 'trap_grinder_drum',
-  'turret_gatling_base', 'turret_gatling_head', 'tower_tesla',
+  'tank_m1a2', 'fighter_jet', 'kaiju_mech', 'cultivator', 'flamer_tank',
   'car_wreck', 'city_building', 'fuel_tank', 'bridge_tower',
   'airport_tower', 'highway_overpass', 'jumbo_wreck',
 ];
@@ -47,7 +46,7 @@ const TEX_DEFS = [
 export class AssetLibrary {
   constructor() {
     this.models = {};
-    this.instGeos = {}; // Single merged BufferGeometry for InstancedMesh (12 zombies + 4 gibs)
+    this.instGeos = {}; // Single merged BufferGeometry for InstancedMesh (12 zombies + 4 gibs + 3 trees/grass)
     this.tex = {};
     this.mats = {};
     this.bloodMats = [];
@@ -60,6 +59,7 @@ export class AssetLibrary {
     const instKeys = [
       ...ZOMBIE_TYPES.map((t) => ['z_' + t, 'z_' + t]),
       ...GIB_TYPES.map((g) => [g, g]),
+      ...ENV_INST_KEYS.map((e) => [e, e]),
     ];
     const total = TEX_DEFS.length + HERO_MODELS.length + instKeys.length;
     let done = 0;
@@ -176,6 +176,14 @@ export class AssetLibrary {
       roughness: 0.16,
       metalness: 0.08,
       envMapIntensity: 1.15,
+    });
+
+    this.mats.instancedNature = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.88,
+      metalness: 0.02,
+      envMapIntensity: 0.55,
     });
 
     this.bloodMats = [1, 2, 3].map((idx) => new THREE.MeshStandardMaterial({
