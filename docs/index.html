@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>APOCALYPSE CRUSADE 3D — 1600m 全破坏世界 · 自动军团肉鸽屠尸</title>
-  <script type="module" crossorigin src="./assets/index-zynoRl7g.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-BeF7iVtE.css">
+  <title>APOCALYPSE CRUSADE 3D V6 — 24,000 活尸海 · 第二视角导播 · 36 卡肉鸽自动屠尸</title>
+  <script type="module" crossorigin src="./assets/index-DjuT6H2h.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-C2ujVCD3.css">
 </head>
 <body>
   <canvas id="gl-canvas"></canvas>
@@ -14,7 +14,7 @@
   <div id="nuke-flash"></div>
 
   <div id="hud">
-    <!-- TOP BAR: Timer + Slaughter Stats + Map/Camera Controls -->
+    <!-- TOP BAR: Timer + Slaughter Stats + Camera & Speed Controls -->
     <div id="top-bar">
       <div class="card timer-card">
         <span class="lbl">限时屠杀倒计时</span>
@@ -23,23 +23,24 @@
 
       <div class="card stat-card big"><span class="lbl">累计屠杀</span><strong id="kills-val" class="red">0</strong></div>
       <div class="card stat-card"><span class="lbl">战功抽卡金</span><strong id="funds-val" class="green">$0</strong></div>
-      <div class="card stat-card"><span class="lbl">全图活尸</span><strong id="swarm-val" class="amber">0</strong></div>
-      <div class="card stat-card"><span class="lbl">摧毁建筑/林木</span><strong id="dest-val" class="orange">0 / 0</strong></div>
-      <div class="card stat-card"><span class="lbl">永久尸山(30万上限/动态渲染)</span><strong id="gore-val" class="crimson">0存 (0屏显)</strong></div>
+      <div class="card stat-card"><span class="lbl">全图活尸(屏显)</span><strong id="swarm-val" class="amber">0</strong></div>
+      <div class="card stat-card"><span class="lbl">永久尸山(30万流式)</span><strong id="gore-val" class="crimson">0存 (0显)</strong></div>
+      <div class="card stat-card"><span class="lbl">摧毁楼/树</span><strong id="dest-val" class="orange">0 / 0</strong></div>
       <div class="card stat-card"><span class="lbl">FPS</span><strong id="perf-val" class="cyan">60</strong></div>
 
       <div class="spacer"></div>
 
-      <button id="btn-follow" class="act-btn blue-btn">🎥 自由视角</button>
+      <button id="btn-cam-mode" class="act-btn blue-btn">🎥 追尾第二视角 [TAB]</button>
+      <button id="btn-autopop" class="act-btn dark-btn" title="关闭后升级不打断战斗，按 E 随时开卡">🔔 自动弹窗: 关</button>
       <button id="btn-speed" class="act-btn dark-btn">⏩ 1x</button>
-      <button id="btn-reseed" class="act-btn amber-btn">🎲 随机新地图</button>
+      <button id="btn-reseed" class="act-btn amber-btn">🎲 新地图</button>
     </div>
 
     <!-- XP / ROGUELIKE LEVEL BAR -->
     <div id="xp-wrap">
       <div class="xp-head">
         <span id="lv-label">军团等级 LV.1</span>
-        <span id="xp-text">再屠杀 120 只触发【肉鸽三选一进化】</span>
+        <span id="xp-text">再屠杀 800 只获得【肉鸽三选一进化】</span>
       </div>
       <div class="xp-bg"><div id="xp-fill"></div></div>
     </div>
@@ -50,6 +51,25 @@
       <div id="lb-rows"></div>
     </div>
 
+    <!-- LIVE PICTURE-IN-PICTURE SECOND-PERSON ACTION CAMERA (BOTTOM RIGHT) -->
+    <div id="pip-frame" class="hidden">
+      <div class="pip-header">
+        <span id="pip-title">🎥 第二视角 · 待命</span>
+        <div class="pip-btns">
+          <button id="pip-prev" title="切换上一支部队 [Q]">◀</button>
+          <button id="pip-next" title="切换下一支部队 [TAB]">▶</button>
+          <button id="pip-swap" title="切换为主屏幕第二人称追尾">⇄ 全屏</button>
+          <button id="pip-toggle" title="最小化/展开第二视角">✕</button>
+        </div>
+      </div>
+      <div id="pip-viewport"></div>
+      <div class="pip-footer">
+        <span id="pip-status">自动索敌猎杀最密尸海</span>
+        <span id="pip-kills">0 杀</span>
+      </div>
+    </div>
+    <button id="pip-restore" class="act-btn blue-btn hidden">🎥 展开第二视角小窗</button>
+
     <!-- KILL FEED & COMBO (TOP LEFT) -->
     <div id="feed-list"></div>
     <div id="combo-box" class="hidden">
@@ -57,21 +77,25 @@
       <div id="combo-rank">MASSACRE</div>
     </div>
 
-    <!-- BOTTOM AUTONOMOUS ARMY & CARD DRAFT DOCK (ZERO MANUAL CONTROL!) -->
+    <!-- BOTTOM AUTONOMOUS ARMY SWITCHER & CARD DRAFT DOCK -->
     <div id="bottom-dock">
       <div id="army-roster" class="card">
-        <span class="army-tag">🤖 全自动出击军团：</span>
-        <span id="roster-list">等待选择初始王牌...</span>
+        <span class="army-tag">🎥 点击任意部队切第二视角：</span>
+        <div id="roster-list">等待选择初始王牌...</div>
       </div>
       <div id="action-row">
+        <button id="btn-pending-draft" class="pending-btn hidden">
+          <span class="dk">E</span>
+          <span id="pending-text">🎁 领取肉鸽进化 ×1</span>
+        </button>
         <button id="btn-draft" class="draft-btn">
           <span class="dk">SPACE</span>
-          <span class="dt">🃏 抽卡派兵 / 肉鸽进化</span>
+          <span class="dt">🃏 战功抽卡 (36卡池)</span>
           <span id="draft-cost" class="dc">$350</span>
         </button>
-        <button id="btn-more-z" class="mini-act">🧟 增投 +600 尸海</button>
-        <button id="btn-spawn-boss" class="mini-act purple">☠ 召唤 44m 尸神</button>
-        <div class="cam-hint">WASD 巡航 1600m 大地图 · 右键旋转 · 滚轮缩放(25~560m) · 零手操纯抽卡看全自动虐杀</div>
+        <button id="btn-more-z" class="mini-act">🧟 增投 +3000 尸海</button>
+        <button id="btn-spawn-boss" class="mini-act purple">☠ 空投 44m 尸神</button>
+        <div class="cam-hint">WASD 自由巡航 · TAB 切换部队第二视角 · 右键旋转 · 滚轮缩放(18~560m) · E 领升级卡</div>
       </div>
     </div>
   </div>
@@ -79,19 +103,19 @@
   <!-- START / PICK INITIAL APEX SQUAD OVERLAY -->
   <div id="start-overlay" class="overlay">
     <div class="modal wide">
-      <div class="badge">V5 · 1,600m × 1,600m 随机可破坏开放世界 · 全自动军团肉鸽屠尸竞赛</div>
+      <div class="badge">V6 · 24,000 活尸海 · Cycles 烘焙写实贴图 · 双视角导播 · 36 卡肉鸽</div>
       <h1>APOCALYPSE CRUSADE 3D</h1>
-      <p id="load-status">正在生成 1,600m 起伏随机地形、森林草地、6 座废墟城镇与 3,000+ 丧尸海...</p>
+      <p id="load-status">正在加载 Cycles 烘焙高模贴图、24,000 活尸潮与 1,600m 可破坏开放世界...</p>
       <div class="load-bar"><div id="load-fill"></div></div>
 
       <div class="v5-pillars">
-        <div>🗺️ <b>11 倍超大随机世界</b><br/>1,600m×1,600m 随机山丘/城镇/森林/草原，满图 3,000+ 密密麻麻丧尸与 44m 巨型尸王等你主动入侵！</div>
-        <div>🔥 <b>全场景真物理破坏</b><br/>高楼倒塌砸扁尸群 · 树木炸断飞滚 · 地形轰出真 3D 弹坑 · 草地顺风蔓延野火烧死成千丧尸！</div>
-        <div>🃏 <b>零手操·抽卡自动虐杀</b><br/>坦克/F-22/御剑修仙者/喷火战车/22m 巨兽/轨道核弹全自动索敌屠杀，升级肉鸽三选一滚雪球！</div>
-        <div>🏆 <b>3 分钟屠杀锦标赛 · 30 万动态流式尸山</b><br/>16×16 空间分块存储 300,000+ 永不消失尸体残肢，仅视锥动态流式渲染当前画面，满屏尸山血海依然 60 FPS！</div>
+        <div>🧟 <b>24,000 活尸海 + 30 万流式尸山</b><br/>全图 24,000 只可动丧尸实时涌动（GPU 骨骼步态动画）+ 16×16 空间分块存储 30 万具永不消失尸体！</div>
+        <div>🎨 <b>Blender Cycles 烘焙高模贴图</b><br/>12 种体素雕刻法线贴图丧尸 + M1A2/阿帕奇/磁暴坦克/御剑剑仙/22m 巨兽 AO 烘焙 PBR 质感！</div>
+        <div>🎥 <b>双视角战地导播 + 智能清图 AI</b><br/>右下角实时第二视角小窗 + 一键切全屏追尾！32×32 尸海热力图 AI 分区收割，屠杀效率暴涨 8 倍！</div>
+        <div>🃏 <b>36 张肉鸽流派卡 · 不打断畅杀</b><br/>8 大自动兵种 + 36 张质变卡 + 支持刷新牌库！升级自动入队列不弹脸打断，想开卡随时按 [E]！</div>
       </div>
 
-      <h3 class="pick-title">选择你的初始王牌军团，立即空降入侵：</h3>
+      <h3 class="pick-title">选择你的初始王牌军团，立即空降入侵（8 大兵种可在局内抽卡集齐）：</h3>
       <div id="starter-cards" class="card-grid"></div>
     </div>
   </div>
@@ -99,9 +123,13 @@
   <!-- ROGUELIKE 3-CHOICE CARD DRAFT MODAL -->
   <div id="draft-overlay" class="overlay hidden">
     <div class="modal wide draft-modal">
-      <div class="badge gold">ROGUELIKE 肉鸽进化 / 增援抽卡（游戏已自动暂停）</div>
+      <div class="badge gold">ROGUELIKE 36 卡肉鸽流派构建（游戏已暂停）</div>
       <h2 id="draft-title">选择一张战术卡牌 [快捷键 1 / 2 / 3]</h2>
-      <div id="draft-cards" class="card-grid"></div>
+      <div id="draft-cards" class="card-grid draft-3"></div>
+      <div class="draft-actions">
+        <button id="btn-reroll" class="act-btn amber-btn">🔄 刷新牌库 ($120)</button>
+        <button id="btn-close-draft" class="act-btn dark-btn">稍后再选 (保留次数)</button>
+      </div>
     </div>
   </div>
 

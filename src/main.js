@@ -7,79 +7,130 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { AssetLibrary, ZOMBIE_TYPES, GIB_TYPES } from './assets.js';
 import { SFX } from './sfx.js';
 
-// ==================== WORLD CONSTANTS: 1,600m x 1,600m (11x LARGER PROCEDURAL WORLD!) ====================
+// ==================== WORLD CONSTANTS: 1,600m x 1,600m + 24,000 LIVE ZOMBIES + 300,000 STREAMED CORPSES ====================
 const WORLD_SPAN = 1600;
 const WORLD_HALF = 800;
-const TERRAIN_SEGS = 160; // 10m per vertex — supports REAL 3D physical blast crater deformation!
-const FIRE_GRID = 80;     // 20m per flammable grass cell (80x80 = 6,400 grass wildfire cells!)
+const TERRAIN_SEGS = 160;
+const FIRE_GRID = 80;
 const FIRE_CELL = WORLD_SPAN / FIRE_GRID;
-const MATCH_SECONDS = 180; // 3-minute timed slaughter championship!
+const MATCH_SECONDS = 180;
 
-const Z_CAP = {
-  walker: 1150, sprinter: 520, crawler: 280, hazmat: 240, riot: 200, boomer: 180,
-  spitter: 140, leaper: 180, ram: 110, bomber: 150, flyer: 180, necro: 70,
+// 24,000 Live Moving Zombies stored in Zero-GC TypedArrays + 32x32 (50m) Live Density Heatmap!
+const Z_MAX = 24000;
+const DENS_GRID = 32;
+const DENS_CELL = WORLD_SPAN / DENS_GRID; // 50m per heatmap cell!
+
+// Max simultaneously rendered on-screen live zombies per archetype (frustum-culled, up to 7,500 on screen!)
+const Z_VIS_CAP = {
+  walker: 2400, sprinter: 1100, crawler: 600, hazmat: 500, riot: 450, boomer: 420,
+  spitter: 350, leaper: 420, ram: 260, bomber: 360, flyer: 420, necro: 220,
 };
-const Z_SPEC = {
-  walker:   { hp: 75,  spd: 9.5,  r: 0.7,  rw: 10, y: 0 },
-  sprinter: { hp: 60,  spd: 17.5, r: 0.65, rw: 14, y: 0 },
-  crawler:  { hp: 50,  spd: 5.8,  r: 0.65, rw: 12, y: 0 },
-  hazmat:   { hp: 150, spd: 8.8,  r: 0.75, rw: 18, y: 0 },
-  riot:     { hp: 320, spd: 7.5,  r: 0.9,  rw: 28, y: 0 },
-  boomer:   { hp: 120, spd: 7.0,  r: 1.1,  rw: 25, y: 0 },
-  spitter:  { hp: 85,  spd: 9.0,  r: 0.7,  rw: 24, y: 0 },
-  leaper:   { hp: 110, spd: 14.5, r: 0.8,  rw: 26, y: 0 },
-  ram:      { hp: 620, spd: 6.5,  r: 1.8,  rw: 65, y: 0 },
-  bomber:   { hp: 85,  spd: 14.0, r: 0.8,  rw: 32, y: 0 },
-  flyer:    { hp: 85,  spd: 15.5, r: 1.1,  rw: 26, y: 14 },
-  necro:    { hp: 280, spd: 6.8,  r: 0.95, rw: 55, y: 0 },
-};
+const Z_SPEC_LIST = [
+  { key: 'walker',   hp: 70,  spd: 10.0, r: 0.72, rw: 8,  y: 0,  w: 0.34 },
+  { key: 'sprinter', hp: 55,  spd: 18.0, r: 0.68, rw: 11, y: 0,  w: 0.16 },
+  { key: 'crawler',  hp: 45,  spd: 6.0,  r: 0.68, rw: 9,  y: 0,  w: 0.08 },
+  { key: 'hazmat',   hp: 145, spd: 9.0,  r: 0.78, rw: 14, y: 0,  w: 0.08 },
+  { key: 'riot',     hp: 300, spd: 7.8,  r: 0.92, rw: 22, y: 0,  w: 0.06 },
+  { key: 'boomer',   hp: 110, spd: 7.4,  r: 1.15, rw: 20, y: 0,  w: 0.06 },
+  { key: 'spitter',  hp: 80,  spd: 9.2,  r: 0.72, rw: 18, y: 0,  w: 0.04 },
+  { key: 'leaper',   hp: 100, spd: 15.0, r: 0.82, rw: 20, y: 0,  w: 0.05 },
+  { key: 'ram',      hp: 580, spd: 6.8,  r: 1.75, rw: 50, y: 0,  w: 0.03 },
+  { key: 'bomber',   hp: 75,  spd: 14.5, r: 0.82, rw: 24, y: 0,  w: 0.04 },
+  { key: 'flyer',    hp: 80,  spd: 16.0, r: 1.15, rw: 20, y: 15, w: 0.04 },
+  { key: 'necro',    hp: 250, spd: 7.0,  r: 0.95, rw: 42, y: 0,  w: 0.02 },
+];
 const BOSS_CATALOG = [
-  { key: 'boss_butcher',  name: '32m 缝合屠夫巨兽', hp: 18000, spd: 6.5, r: 10.5, rw: 900 },
-  { key: 'boss_behemoth', name: '38m 骨刺巨兽',     hp: 24000, spd: 7.2, r: 12.0, rw: 1200 },
-  { key: 'boss_colossus', name: '44m 四臂末日尸神', hp: 34000, spd: 5.8, r: 14.5, rw: 1800 },
+  { key: 'boss_butcher',  name: '32m 缝合屠夫巨兽', hp: 22000, spd: 7.0, r: 11.0, rw: 950 },
+  { key: 'boss_behemoth', name: '38m 骨刺巨兽',     hp: 30000, spd: 7.6, r: 12.5, rw: 1300 },
+  { key: 'boss_colossus', name: '44m 四臂末日尸神', hp: 42000, spd: 6.2, r: 15.0, rw: 2000 },
 ];
 
-// ==================== STARTER SQUADS & ROGUELIKE CARD POOL ====================
+const UNIT_META = {
+  tank:       { icon: '🚜', label: 'M1A2坦克',   model: 'tank_m1a2',   spd: 28, chaseDist: 34, chaseH: 13, scale: 1.0 },
+  flamer:     { icon: '🔥', label: '喷火战车',   model: 'flamer_tank', spd: 34, chaseDist: 34, chaseH: 13, scale: 1.0 },
+  tesla:      { icon: '⚡', label: '磁暴坦克',   model: 'tesla_tank',  spd: 27, chaseDist: 36, chaseH: 14, scale: 1.0 },
+  apache:     { icon: '🚁', label: '阿帕奇炮艇', model: 'apache_heli', spd: 68, chaseDist: 44, chaseH: 16, scale: 1.35 },
+  cultivator: { icon: '⚔️', label: '御剑剑仙',   model: 'cultivator',  spd: 66, chaseDist: 30, chaseH: 11, scale: 1.45 },
+  jet:        { icon: '✈️', label: 'F-22战机',   model: 'fighter_jet', spd: 138, chaseDist: 56, chaseH: 18, scale: 1.85 },
+  kaiju:      { icon: '🤖', label: '22m机甲',    model: 'kaiju_mech',  spd: 26, chaseDist: 64, chaseH: 26, scale: 1.0 },
+};
+
+// ==================== 8 STARTER APEX SQUADS ====================
 const STARTER_CARDS = [
-  { id: 'start_tank', icon: '🚜', tag: '重装装甲师', name: 'M1A2 坦克连 (×3)', desc: '空降 3 辆全自动 M1A2 坦克！自动冲锋碾压尸潮、120mm 榴弹炸塌大楼并在地面轰出真 3D 弹坑！', unit: 'tank', count: 3 },
-  { id: 'start_cult', icon: '⚔️', tag: '东方修仙宗门', name: '蜀山御剑剑仙 (×3)', desc: '派出 3 名御剑飞空修仙者！高速穿梭 1600m 尸海，自动降下万剑归宗 + 紫霄天雷 + 焚林天火！', unit: 'cultivator', count: 3 },
-  { id: 'start_flam', icon: '🔥', tag: '炼狱焦土纵火团', name: '凝固汽油喷火车 (×3)', desc: '派出 3 辆重装纵火战车！所到之处瞬间点燃 1600m 草原与森林，物理蔓延千里野火活活烧烤数千丧尸！', unit: 'flamer', count: 3 },
-  { id: 'start_jet',  icon: '✈️', tag: '战略空军中队', name: 'F-22 轰炸编队 (×3)', desc: '3 架隐身战机全图自动扫描最密集尸堆，俯冲地毯式投掷巡航导弹夷平城镇与林海！', unit: 'jet', count: 3 },
-  { id: 'start_kaiju', icon: '🤖', tag: '猎人巨兽计划', name: '22m 机甲巨兽 (×2)', desc: '空投 2 台 22 米重装军事巨兽！一脚踩碎百尸、撞塌高楼，并持续喷射毁灭原子吐息！', unit: 'kaiju', count: 2 },
-  { id: 'start_nuke', icon: '☢️', tag: '末日核打击部', name: '坦克×2 + 轨道核卫星', desc: '2 辆坦克先遣开路 + 激活轨道核打击卫星，自动锁定全图最大尸海定时降下 100m 战术核弹！', unit: 'nuke_combo', count: 1 },
+  { id: 's_tank',   icon: '🚜', tag: '重装装甲师', name: 'M1A2 坦克连 (×3)', desc: '3 辆全自动 M1A2 主战坦克！120mm 高爆炮 + 同轴重机枪边跑边扫射，碾碎尸海炸塌大楼！', fn: () => spawnUnit('tank', 3) },
+  { id: 's_cult',   icon: '⚔️', tag: '东方修仙宗门', name: '蜀山御剑剑仙 (×3)', desc: '3 名御剑飞空剑仙！高速追猎最密尸潮，自动降下万剑归宗 + 紫霄天雷 + 焚天剑火！', fn: () => spawnUnit('cultivator', 3) },
+  { id: 's_apache', icon: '🚁', tag: '陆航武装中队', name: '阿帕奇炮艇 (×3)', desc: '3 架低空盘旋 AH-64 炮艇！30mm 链炮持续点射 + 齐射海德拉火箭弹幕洗地！', fn: () => spawnUnit('apache', 3) },
+  { id: 's_tesla',  icon: '⚡', tag: '红警磁暴军团', name: '特斯拉磁暴坦克 (×3)', desc: '3 辆高压磁暴坦克！每次放电触发 10 连弹射高压电弧，成片烤焦密集群尸！', fn: () => spawnUnit('tesla', 3) },
+  { id: 's_flam',   icon: '🔥', tag: '炼狱焦土纵火团', name: '凝固汽油喷火车 (×3)', desc: '3 辆重装喷火战车！所过之处瞬间引燃千里草原与森林野火，顺风蔓延烧烤万尸！', fn: () => spawnUnit('flamer', 3) },
+  { id: 's_jet',    icon: '✈️', tag: '战略隐身空军', name: 'F-22 轰炸编队 (×3)', desc: '3 架隐身轰炸机锁定全图热力最高尸海，高频地毯式投掷巡航燃烧弹！', fn: () => spawnUnit('jet', 3) },
+  { id: 's_kaiju',  icon: '🤖', tag: '猎人巨兽计划', name: '22m 机甲巨兽 (×2)', desc: '2 台 22 米重装军事机甲！踩碎高楼尸海，持续横扫 90 米宽幅原子等离子吐息！', fn: () => spawnUnit('kaiju', 2) },
+  { id: 's_nuke',   icon: '☢️', tag: '末日联合特遣', name: '坦克×2 + 轨道核卫星', desc: '2 辆坦克先遣开路 + 轨道核卫星自动锁定全图最密尸堆定时降下战术核弹！', fn: () => { spawnUnit('tank', 2); S.upg.nukeSats++; launchAutoNuke(); } },
 ];
 
+// ==================== 36 ROGUELIKE CARDS (6 SYNERGY SCHOOLS + 4 RARITIES!) ====================
 const ROGUE_CARDS = [
-  // Unit reinforcement cards
-  { id: 'add_tank',  rarity: 'rare',   icon: '🚜', tag: '增援卡牌', name: '增派 M1A2 坦克 ×2', desc: '空投 2 辆全自动 M1A2 坦克加入冲锋，碾碎森林与尸海并狂轰高楼！', apply: () => { spawnUnit('tank', 2); } },
-  { id: 'add_cult',  rarity: 'epic',   icon: '⚔️', tag: '增援卡牌', name: '召唤御剑剑仙 ×2', desc: '2 名蜀山剑仙御剑降临，自动索敌释放万剑归宗与紫霄天雷！', apply: () => { spawnUnit('cultivator', 2); } },
-  { id: 'add_jet',   rarity: 'epic',   icon: '✈️', tag: '增援卡牌', name: '增派 F-22 轰炸机 ×2', desc: '2 架隐身轰炸机升空巡航，自动对最大尸堆实施地毯式导弹洗地！', apply: () => { spawnUnit('jet', 2); } },
-  { id: 'add_flam',  rarity: 'rare',   icon: '🔥', tag: '纵火增援', name: '增派炼狱喷火车 ×2', desc: '2 辆凝固汽油喷火战车高速冲锋，瞬间点燃大片草原与森林！', apply: () => { spawnUnit('flamer', 2); } },
-  { id: 'add_kaiju', rarity: 'legend', icon: '🤖', tag: '传说巨兽', name: '空投 22m 机甲巨兽 ×1', desc: '空投 1 台 22 米巨兽踏平废墟大楼，追杀 44m 尸神并喷射原子吐息！', apply: () => { spawnUnit('kaiju', 1); } },
-  { id: 'add_nuke',  rarity: 'legend', icon: '☢️', tag: '传说卫星', name: '轨道核打击卫星 +1', desc: '新增一颗自动核打击卫星，定时锁定全图最密尸群降下巨型核爆！', apply: () => { S.upg.nukeSats++; feed('☢️ 新增一颗自动轨道核打击卫星！', 'danger'); } },
-  // Roguelike synergy mutations
-  { id: 'u_twin',    rarity: 'epic',   icon: '💥', tag: '肉鸽质变', name: '双联重炮 + 爆破扩张', desc: '所有坦克双联齐射、爆炸半径 +35%、地形 3D 弹坑更深，拆楼效率翻倍！', apply: () => { S.upg.tankMulti++; S.upg.blastMul *= 1.32; } },
-  { id: 'u_sword',   rarity: 'epic',   icon: '🌩️', tag: '剑道飞升', name: '万剑归宗 · 九霄天火', desc: '剑仙飞剑雨数量 +60% 且剑气附带焚天烈火，所过之处森林草原全燃！', apply: () => { S.upg.swordPow *= 1.55; S.upg.fireSpread *= 1.3; } },
-  { id: 'u_napalm',  rarity: 'rare',   icon: '🌋', tag: '野火质变', name: '凝固汽油 · 烈风野火', desc: '草地与森林火焰蔓延速度 ×2.0、灼烧伤害 ×2.5，整张地图化为炼狱火海！', apply: () => { S.upg.fireSpread *= 1.9; S.upg.fireDmg *= 2.4; } },
-  { id: 'u_cluster', rarity: 'epic',   icon: '🚀', tag: '空军质变', name: '战机集束燃烧弹舱', desc: 'F-22 每次俯冲投弹量 +60%，炸出漫天血雨并大面积引燃草地建筑！', apply: () => { S.upg.jetBombs += 5; S.upg.blastMul *= 1.15; } },
-  { id: 'u_haste',   rarity: 'rare',   icon: '⚡', tag: '全军超频', name: '全军狂暴超频引擎', desc: '所有自动单位开火频率 +35%、移动与巡航速度 +25%！', apply: () => { S.upg.fireRate *= 1.35; S.upg.unitSpd *= 1.25; } },
-  { id: 'u_chain',   rarity: 'legend', icon: '🩸', tag: '血腥质变', name: '爆浆血瘟连环引爆', desc: '丧尸被击杀时 38% 概率剧烈爆浆自爆，连环炸死周围尸群并狂喷血海！', apply: () => { S.upg.bloodChain = Math.min(0.85, S.upg.bloodChain + 0.38); } },
-  { id: 'u_nukecd',  rarity: 'legend', icon: '☄️', tag: '核平加速', name: '热核装填超频 + 免费核打击', desc: '立刻降下 1 发战术核弹洗地，且所有轨道核卫星装填速度 +45%！', apply: () => { S.upg.nukeCdMul *= 0.65; launchAutoNuke(); } },
+  // --- A. 兵种增援系 (10张) ---
+  { id: 'c_tank',    rarity: 'rare',   icon: '🚜', tag: '装甲增援', name: '增派 M1A2 坦克 ×2', desc: '空降 2 辆 M1A2 坦克独立分片清图，双管火炮与重机枪疯狂扫荡！', apply: () => spawnUnit('tank', 2) },
+  { id: 'c_apache',  rarity: 'rare',   icon: '🚁', tag: '陆航增援', name: '增派阿帕奇炮艇 ×2', desc: '2 架武装直升机低空突入最密尸海，火箭巢与链炮狂倾弹雨！', apply: () => spawnUnit('apache', 2) },
+  { id: 'c_tesla',   rarity: 'epic',   icon: '⚡', tag: '磁暴增援', name: '增派特斯拉磁暴坦克 ×2', desc: '2 辆磁暴坦克加入战场，高压连环闪电成排电碎尸群！', apply: () => spawnUnit('tesla', 2) },
+  { id: 'c_cult',    rarity: 'epic',   icon: '⚔️', tag: '仙宗增援', name: '召唤蜀山剑仙 ×2', desc: '2 名御剑剑仙御风降临，自动索敌狂放万剑归宗与九霄神雷！', apply: () => spawnUnit('cultivator', 2) },
+  { id: 'c_flam',    rarity: 'rare',   icon: '🔥', tag: '纵火增援', name: '增派炼狱喷火车 ×2', desc: '2 辆凝固汽油战车冲锋点火，把 1,600m 草原森林烧成焦土火海！', apply: () => spawnUnit('flamer', 2) },
+  { id: 'c_jet',     rarity: 'epic',   icon: '✈️', tag: '空军增援', name: '增派 F-22 轰炸机 ×2', desc: '2 架隐身战机加入空袭，精准锁定全图密度最高尸堆地毯轰炸！', apply: () => spawnUnit('jet', 2) },
+  { id: 'c_kaiju',   rarity: 'legend', icon: '🤖', tag: '传说巨兽', name: '空投 22m 机甲巨兽 ×1', desc: '空投 1 台 22 米巨型机甲踏平城镇高楼并横扫原子光束！', apply: () => spawnUnit('kaiju', 1) },
+  { id: 'c_nuke',    rarity: 'legend', icon: '☢️', tag: '传说卫星', name: '轨道核打击卫星 +1', desc: '新增一颗自动核打击卫星，并立刻锁定最密尸堆投放 1 发战术核弹！', apply: () => { S.upg.nukeSats++; launchAutoNuke(); } },
+  { id: 'c_mix',     rarity: 'legend', icon: '🎖️', tag: '合成旅空投', name: '联合合成旅空降', desc: '同时空降 M1A2坦克×1 + 阿帕奇×1 + 磁暴坦克×1 + 剑仙×1！', apply: () => { spawnUnit('tank', 1); spawnUnit('apache', 1); spawnUnit('tesla', 1); spawnUnit('cultivator', 1); } },
+  { id: 'c_mythic',  rarity: 'mythic', icon: '👑', tag: '神话·末日军团', name: '诸神黄昏全军降临', desc: '同时派出 22m机甲×1 + F-22×2 + 剑仙×2 + 核卫星+1，瞬间引爆全图大屠杀！', apply: () => { spawnUnit('kaiju', 1); spawnUnit('jet', 2); spawnUnit('cultivator', 2); S.upg.nukeSats++; launchAutoNuke(); } },
+
+  // --- B. 重炮与空军火力质变 (9张) ---
+  { id: 'u_twin',    rarity: 'epic',   icon: '💥', tag: '坦克质变', name: '多联装主炮 + 爆破扩张', desc: '所有坦克齐射炮弹 +1、全局爆炸半径 +28%、真 3D 弹坑更深！', apply: () => { S.upg.tankMulti++; S.upg.blastMul *= 1.28; } },
+  { id: 'u_cluster', rarity: 'epic',   icon: '💣', tag: '弹药质变', name: '集束子母高爆弹', desc: '坦克炮弹与战机导弹落地额外裂变出 4 颗子母榴弹二次轰炸！', apply: () => { S.upg.clusterLvl++; } },
+  { id: 'u_hmg',     rarity: 'rare',   icon: '🔫', tag: '机枪超频', name: '坦克同轴贫铀火神炮', desc: '所有坦克与阿帕奇近防机枪射速翻倍、单发穿甲伤害 +80%！', apply: () => { S.upg.mgPow *= 1.8; } },
+  { id: 'u_hydra',   rarity: 'epic',   icon: '🚀', tag: '陆航质变', name: '阿帕奇地狱火齐射舱', desc: '阿帕奇每次火箭齐射数量 +4、爆炸半径 +25%！', apply: () => { S.upg.heliRockets += 4; S.upg.blastMul *= 1.15; } },
+  { id: 'u_carpet',  rarity: 'epic',   icon: '🛫', tag: '空军质变', name: 'F-22 战略饱和轰炸', desc: 'F-22 每次俯冲投弹量 +6 枚，整条街道瞬间化作焦土血海！', apply: () => { S.upg.jetBombs += 6; } },
+  { id: 'u_beam',    rarity: 'legend', icon: '🔥', tag: '机甲质变', name: '机甲过载等离子横扫', desc: '22m 机甲原子吐息射程 +45%、伤害 +90% 且沿途引燃大片野火！', apply: () => { S.upg.kaijuPow *= 1.9; } },
+  { id: 'u_nukecd',  rarity: 'legend', icon: '☄️', tag: '核平超频', name: '热核速射装填 + 立即核爆', desc: '立刻降下 1 发战术核弹洗地，所有轨道核卫星冷却缩减 35%！', apply: () => { S.upg.nukeCdMul *= 0.65; launchAutoNuke(); } },
+  { id: 'u_ion',     rarity: 'mythic', icon: '🛰️', tag: '神话·天基武器', name: '天基离子轨道炮阵', desc: '每 5 秒自动锁定全图最密尸堆降下高能离子天火柱，瞬间汽化上千丧尸！', apply: () => { S.upg.ionLvl++; } },
+  { id: 'u_globald', rarity: 'rare',   icon: '⚔️', tag: '全局火力', name: '全军穿甲高爆弹药', desc: '所有单位全局伤害 +45%，对 44m 巨型尸神伤害额外 +60%！', apply: () => { S.upg.dmgMul *= 1.45; S.upg.bossMul *= 1.6; } },
+
+  // --- C. 修仙与雷电连锁系 (6张) ---
+  { id: 'u_sword',   rarity: 'epic',   icon: '🗡️', tag: '剑道飞升', name: '万剑归宗 · 剑阵翻倍', desc: '剑仙每次御剑齐发飞剑数 +55%、剑气穿透范围更大！', apply: () => { S.upg.swordPow *= 1.55; } },
+  { id: 'u_thunder', rarity: 'epic',   icon: '🌩️', tag: '雷法神通', name: '紫霄九天引雷诀', desc: '剑仙每次放剑阵额外召唤 5 道紫霄天雷劈炸尸海并炸塌高楼！', apply: () => { S.upg.thunderLvl++; } },
+  { id: 'u_tesla_b', rarity: 'epic',   icon: '⚡', tag: '磁暴质变', name: '超导高压链式电弧', desc: '特斯拉磁暴坦克闪电弹射次数 +8、跳跃范围扩大 45%！', apply: () => { S.upg.teslaChain += 8; S.upg.teslaDmg *= 1.4; } },
+  { id: 'u_emp',     rarity: 'legend', icon: '🌀', tag: '电磁风暴', name: '球状闪电雷暴核心', desc: '磁暴闪电末端 50% 概率引爆高能球状雷爆，连锁引燃周围草地！', apply: () => { S.upg.teslaBlast++; } },
+  { id: 'u_swordf',  rarity: 'rare',   icon: '🏮', tag: '仙火融合', name: '三昧真火御剑术', desc: '飞剑落地自带三昧真火，点燃大面积野火且野火伤害 +80%！', apply: () => { S.upg.fireDmg *= 1.8; S.upg.swordPow *= 1.25; } },
+  { id: 'u_ascend',  rarity: 'mythic', icon: '☯️', tag: '神话·渡劫飞升', name: '诛仙剑阵 · 天雷地火', desc: '额外召唤 2 名剑仙，飞剑数量 ×1.8 且每次攻击附带全屏天雷震荡！', apply: () => { spawnUnit('cultivator', 2); S.upg.swordPow *= 1.8; S.upg.thunderLvl += 2; } },
+
+  // --- D. 血腥爆浆与连环尸爆系 (5张) ---
+  { id: 'u_chain',   rarity: 'legend', icon: '🩸', tag: '血腥质变', name: '爆浆血瘟连环引爆', desc: '丧尸死亡 36% 概率剧烈爆浆自爆，连锁炸死周围尸群并狂喷血海！', apply: () => { S.upg.bloodChain = Math.min(0.85, S.upg.bloodChain + 0.36); } },
+  { id: 'u_geyser',  rarity: 'epic',   icon: '🌋', tag: '血海质变', name: '高压血泉碎尸冲击', desc: '爆浆连锁半径 +40%、伤害翻倍，炸飞漫天断肢堆成尸山！', apply: () => { S.upg.chainRad += 5; S.upg.chainDmg *= 1.8; } },
+  { id: 'u_frenzy',  rarity: 'epic',   icon: '😈', tag: '嗜血狂暴', name: '血海狂热 · 越杀越快', desc: '全军开火速度 +40%、移动与巡航速度 +25%，进入无休止收割模式！', apply: () => { S.upg.fireRate *= 1.4; S.upg.unitSpd *= 1.25; } },
+  { id: 'u_bossk',   rarity: 'rare',   icon: '☠️', tag: '猎神专精', name: '弑神穿甲重弹', desc: '对 32m–44m 尸神伤害 +150%，击杀尸神立即额外掉落 1 次肉鸽进化！', apply: () => { S.upg.bossMul *= 2.5; S.upg.bossBonusDraft = true; } },
+  { id: 'u_plague',  rarity: 'mythic', icon: '☣️', tag: '神话·血瘟纪元', name: '猩红灭世连锁瘟疫', desc: '血瘟尸爆触发率拉满 + 范围翻倍，一发炮弹就能引发整条街道多米诺骨牌尸爆！', apply: () => { S.upg.bloodChain = Math.min(0.92, S.upg.bloodChain + 0.50); S.upg.chainRad += 7; S.upg.chainDmg *= 2.2; } },
+
+  // --- E. 野火蔓延与物理毁灭系 (4张) ---
+  { id: 'u_napalm',  rarity: 'rare',   icon: '🔥', tag: '野火质变', name: '凝固汽油 · 烈风野火', desc: '草地与森林火焰蔓延速度 ×2.0、灼烧伤害 ×2.4，千里草原瞬间化炼狱！', apply: () => { S.upg.fireSpread *= 2.0; S.upg.fireDmg *= 2.4; } },
+  { id: 'u_demo',    rarity: 'epic',   icon: '🏢', tag: '拆楼狂魔', name: '高楼爆破连锁殉爆', desc: '每栋被摧毁的高楼倒塌时引发 45m 巨型废墟爆炸，瞬间碾杀周边数百丧尸！', apply: () => { S.upg.bldBomb++; } },
+  { id: 'u_quake',   rarity: 'epic',   icon: '🌍', tag: '地形破坏', name: '地震深坑冲击波', desc: '每次轰出 3D 地形弹坑时范围额外扩大 35%，震碎沿途树木与尸群！', apply: () => { S.upg.blastMul *= 1.32; S.upg.craterMul *= 1.45; } },
+  { id: 'u_meteor',  rarity: 'legend', icon: '☄️', tag: '天灾降临', name: '末日陨石火雨', desc: '每 6 秒向全图最密尸海随机砸下 4 颗燃烧陨石，轰出深坑并点燃千里野火！', apply: () => { S.upg.meteorLvl++; } },
+
+  // --- F. 经济与黑科技光环 (2张) ---
+  { id: 'u_econ',    rarity: 'rare',   icon: '💰', tag: '战争经济', name: '战功暴涨 · 抽卡打折', desc: '立刻获得 $800 战功，所有击杀战功 +60% 且抽卡涨价大幅降低！', apply: () => { S.funds += 800; S.upg.fundMul *= 1.6; S.draftCost = Math.max(250, Math.floor(S.draftCost * 0.72)); } },
+  { id: 'u_hyper',   rarity: 'legend', icon: '⚡', tag: '全军超频', name: '全军量子超频引擎', desc: '所有单位攻速 +55%、移速 +35%、全局爆炸半径 +20%！', apply: () => { S.upg.fireRate *= 1.55; S.upg.unitSpd *= 1.35; S.upg.blastMul *= 1.2; } },
 ];
 
 const RIVALS_BASE = [
-  { name: '☠ 核平狂魔·老王', rate: 26.5 },
-  { name: '⚔️ 蜀山大剑宗',   rate: 21.0 },
-  { name: '🚜 钢铁洪流装甲师', rate: 17.5 },
-  { name: '🔥 千里焦土纵火犯', rate: 14.5 },
-  { name: '✈️ 隐身幽灵空军', rate: 11.8 },
-  { name: '🤖 太平洋机甲团', rate: 9.0 },
-  { name: '🧟 末日新人指挥官', rate: 6.2 },
+  { name: '☠ 核平狂魔·老王', rate: 145 },
+  { name: '⚔️ 蜀山大剑宗',   rate: 118 },
+  { name: '🚁 陆航屠尸大队', rate: 95 },
+  { name: '⚡ 红警磁暴师',   rate: 78 },
+  { name: '🔥 千里焦土团',   rate: 62 },
+  { name: '✈️ 幽灵空军团',   rate: 48 },
+  { name: '🧟 末日新人指挥官', rate: 30 },
 ];
 
 const $ = (id) => document.getElementById(id);
 
-// ==================== 1. GRITTY DAYLIGHT REALISTIC RENDERER ====================
+// ==================== 1. RENDERER + MAIN CAMERA + LIVE SECOND-PERSON PiP CAMERA ====================
 const canvas = $('gl-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -87,16 +138,18 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.04;
+renderer.toneMappingExposure = 1.05;
+renderer.autoClear = false;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x6b7782);
-scene.fog = new THREE.FogExp2(0x64707a, 0.00082);
+scene.fog = new THREE.FogExp2(0x64707a, 0.00078);
 
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.06).texture;
 
 const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 1.0, 2200);
+const pipCamera = new THREE.PerspectiveCamera(56, 302 / 174, 1.0, 1400);
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
@@ -104,10 +157,10 @@ const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, windo
 composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
 
-const hemi = new THREE.HemisphereLight(0xb8cde0, 0x3f3a32, 1.08);
+const hemi = new THREE.HemisphereLight(0xb8cde0, 0x3f3a32, 1.15);
 scene.add(hemi);
 
-const sun = new THREE.DirectionalLight(0xfff1d8, 2.5);
+const sun = new THREE.DirectionalLight(0xfff1d8, 2.55);
 sun.position.set(-160, 220, 120);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -149,7 +202,6 @@ let terrainCrater = new Float32Array((TERRAIN_SEGS + 1) * (TERRAIN_SEGS + 1));
 let terrainGeoDirty = false;
 let terrainNormTimer = 0;
 
-// 2048x2048 Persistent World Surface Texture (Grasslands + Roads + Charred Wildfire Ash + NEVER-DRYING Sea of Blood!)
 const SURF_TEX = 2048;
 const surfCanvas = document.createElement('canvas');
 surfCanvas.width = SURF_TEX; surfCanvas.height = SURF_TEX;
@@ -167,7 +219,6 @@ function seededRand(seed) {
 }
 
 function calcProceduralH(x, z, seed) {
-  // Flat along main cross-highways (|x|<26 or |z|<26), smooth hills & valleys elsewhere!
   const roadBlend = Math.min(1, Math.max(0, (Math.min(Math.abs(x), Math.abs(z)) - 22) / 36));
   const ph1 = (seed % 97) * 0.13, ph2 = (seed % 53) * 0.21;
   const h1 = Math.sin(x * 0.0055 + ph1) * Math.cos(z * 0.0052 - ph2) * 14.0;
@@ -212,7 +263,6 @@ function paintSurface(wx, wz, worldRadius, kind = 'blood', splashes = 3) {
       surfCtx.beginPath(); surfCtx.ellipse(cx + Math.cos(a) * d, cy + Math.sin(a) * d, r * 1.4, r * 0.72, a, 0, Math.PI * 2); surfCtx.fill();
     }
   } else {
-    // Charred black wildfire ash / blast crater soot!
     const grad = surfCtx.createRadialGradient(cx, cy, pxR * 0.15, cx, cy, pxR);
     grad.addColorStop(0.0, 'rgba(20, 18, 17, 0.92)');
     grad.addColorStop(0.65, 'rgba(34, 30, 26, 0.72)');
@@ -231,6 +281,7 @@ function deformTerrainCrater(wx, wz, rad, depth) {
   const maxX = Math.min(TERRAIN_SEGS, Math.ceil(((wx + rad * 1.3 + WORLD_HALF) / WORLD_SPAN) * TERRAIN_SEGS));
   const minZ = Math.max(0, Math.floor(((wz - rad * 1.3 + WORLD_HALF) / WORLD_SPAN) * TERRAIN_SEGS));
   const maxZ = Math.min(TERRAIN_SEGS, Math.ceil(((wz + rad * 1.3 + WORLD_HALF) / WORLD_SPAN) * TERRAIN_SEGS));
+  const effD = depth * S.upg.craterMul;
 
   for (let iz = minZ; iz <= maxZ; iz++) {
     const vz = (iz / TERRAIN_SEGS) * WORLD_SPAN - WORLD_HALF;
@@ -240,7 +291,7 @@ function deformTerrainCrater(wx, wz, rad, depth) {
       if (d < rad * 1.25) {
         const idx = iz * stride + ix;
         const n = d / rad;
-        const delta = n < 1.0 ? -depth * Math.cos(n * Math.PI * 0.5) : depth * 0.22 * (1.25 - n) * 4.0;
+        const delta = n < 1.0 ? -effD * Math.cos(n * Math.PI * 0.5) : effD * 0.22 * (1.25 - n) * 4.0;
         terrainCrater[idx] = Math.max(-18.0, terrainCrater[idx] + delta);
         pos.setY(idx, terrainBaseH[idx] + terrainCrater[idx]);
       }
@@ -250,8 +301,7 @@ function deformTerrainCrater(wx, wz, rad, depth) {
   paintSurface(wx, wz, rad * 1.25, 'char', 0);
 }
 
-// ==================== 3. FLAMMABLE GRASS WILDFIRE CELLULAR PHYSICS (80x80 GRID!) ====================
-// state: 0=flammable grass, 1=burning, 2=charred, 3=non-flammable road/concrete
+// ==================== 3. FLAMMABLE GRASS WILDFIRE CELLULAR PHYSICS (80x80 GRID) ====================
 const fireState = new Uint8Array(FIRE_GRID * FIRE_GRID);
 const fireFuel = new Float32Array(FIRE_GRID * FIRE_GRID);
 let activeFireCells = [];
@@ -276,14 +326,125 @@ function igniteGrass(wx, wz, radius = 18) {
       const idx = cz * FIRE_GRID + cx;
       if (fireState[idx] === 0 && activeFireCells.length < 480) {
         fireState[idx] = 1;
-        fireFuel[idx] = 6.0 + Math.random() * 4.0;
-        activeFireCells.push({ idx, cx, cz, spreadT: 0.4 + Math.random() * 0.5 });
+        fireFuel[idx] = 6.5 + Math.random() * 4.0;
+        activeFireCells.push({ idx, cx, cz, spreadT: 0.38 + Math.random() * 0.45 });
       }
     }
   }
 }
 
-// ==================== 4. SPATIAL CHUNKED STREAMING (300,000+ PERMANENT CORPSES -> FRUSTUM-CULLED GPU VIEWPORT!) ====================
+// ==================== 4. DATA-ORIENTED 24,000 ZOMBIES + 32x32 LIVE DENSITY HEATMAP (ZERO-GC!) ====================
+const zType = new Uint8Array(Z_MAX);
+const zX = new Float32Array(Z_MAX);
+const zY = new Float32Array(Z_MAX);
+const zZ = new Float32Array(Z_MAX);
+const zHp = new Float32Array(Z_MAX);
+const zSpd = new Float32Array(Z_MAX);
+const zRotY = new Float32Array(Z_MAX);
+const zBurn = new Float32Array(Z_MAX);
+const zPh = new Float32Array(Z_MAX);
+const zDead = new Uint8Array(Z_MAX);
+let zCount = 0;
+
+// Linked-list spatial hash & 50m density heatmap (32x32 = 1,024 cells)
+const cellHead = new Int32Array(DENS_GRID * DENS_GRID);
+const cellDensity = new Int32Array(DENS_GRID * DENS_GRID);
+const zNext = new Int32Array(Z_MAX);
+
+function rebuildZombieHeatmap() {
+  cellHead.fill(-1);
+  cellDensity.fill(0);
+  // Compact dead zombies with O(1) swap-remove while building spatial linked-lists!
+  let i = 0;
+  while (i < zCount) {
+    if (zDead[i]) {
+      zCount--;
+      if (i < zCount) {
+        zType[i] = zType[zCount]; zX[i] = zX[zCount]; zY[i] = zY[zCount]; zZ[i] = zZ[zCount];
+        zHp[i] = zHp[zCount]; zSpd[i] = zSpd[zCount]; zRotY[i] = zRotY[zCount];
+        zBurn[i] = zBurn[zCount]; zPh[i] = zPh[zCount]; zDead[i] = zDead[zCount];
+      }
+      continue;
+    }
+    const cx = Math.max(0, Math.min(DENS_GRID - 1, Math.floor((zX[i] + WORLD_HALF) / DENS_CELL)));
+    const cz = Math.max(0, Math.min(DENS_GRID - 1, Math.floor((zZ[i] + WORLD_HALF) / DENS_CELL)));
+    const cIdx = cz * DENS_GRID + cx;
+    zNext[i] = cellHead[cIdx];
+    cellHead[cIdx] = i;
+    cellDensity[cIdx]++;
+    i++;
+  }
+}
+
+function queryZombies(wx, wz, rad, cb) {
+  const minX = Math.max(0, Math.floor(((wx - rad) + WORLD_HALF) / DENS_CELL));
+  const maxX = Math.min(DENS_GRID - 1, Math.floor(((wx + rad) + WORLD_HALF) / DENS_CELL));
+  const minZ = Math.max(0, Math.floor(((wz - rad) + WORLD_HALF) / DENS_CELL));
+  const maxZ = Math.min(DENS_GRID - 1, Math.floor(((wz + rad) + WORLD_HALF) / DENS_CELL));
+  for (let cz = minZ; cz <= maxZ; cz++) {
+    const row = cz * DENS_GRID;
+    for (let cx = minX; cx <= maxX; cx++) {
+      let zi = cellHead[row + cx];
+      while (zi !== -1) {
+        const nxt = zNext[zi];
+        if (!zDead[zi]) cb(zi);
+        zi = nxt;
+      }
+    }
+  }
+}
+
+// SMART SECTOR-SWEEP HEATMAP AI: finds exact highest density/distance horde cell, dispersing units!
+const claimedHeatCells = new Set();
+function findBestHordeCell(fromX, fromZ, unitType, preferLocal = true) {
+  let bestScore = -1, bestCell = -1, bestX = 0, bestZ = 0;
+  const distPenalty = preferLocal ? 0.015 : 0.0018;
+
+  for (let cz = 0; cz < DENS_GRID; cz++) {
+    const wz = (cz + 0.5) * DENS_CELL - WORLD_HALF;
+    const row = cz * DENS_GRID;
+    for (let cx = 0; cx < DENS_GRID; cx++) {
+      const cIdx = row + cx;
+      const cnt = cellDensity[cIdx];
+      if (cnt <= 0) continue;
+      const wx = (cx + 0.5) * DENS_CELL - WORLD_HALF;
+      const d = Math.hypot(wx - fromX, wz - fromZ);
+      // Penalize cells already claimed by another unit so squads spread out across separate megahordes!
+      const claimMul = claimedHeatCells.has(cIdx) ? 0.38 : 1.0;
+      const sc = (cnt * claimMul) / (1.0 + d * distPenalty);
+      if (sc > bestScore) {
+        bestScore = sc; bestCell = cIdx; bestX = wx; bestZ = wz;
+      }
+    }
+  }
+
+  // Also consider nearby Colossal Bosses as high-value targets
+  for (const b of S.bosses) {
+    const d = Math.hypot(b.x - fromX, b.z - fromZ);
+    const sc = 95 / (1.0 + d * distPenalty);
+    if (sc > bestScore) { bestScore = sc; bestCell = -1; bestX = b.x; bestZ = b.z; }
+  }
+
+  if (bestCell >= 0) {
+    claimedHeatCells.add(bestCell);
+    // Aim directly at an actual living zombie inside that hot cell for pinpoint impact!
+    const zi = cellHead[bestCell];
+    if (zi !== -1 && !zDead[zi]) { bestX = zX[zi]; bestZ = zZ[zi]; }
+  }
+  return { x: bestX, z: bestZ, cell: bestCell };
+}
+
+function findNearestZombieInRange(wx, wz, range) {
+  let bestZi = -1, bestD2 = range * range;
+  queryZombies(wx, wz, range, (zi) => {
+    const dx = zX[zi] - wx, dz = zZ[zi] - wz;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < bestD2) { bestD2 = d2; bestZi = zi; }
+  });
+  return bestZi;
+}
+
+// ==================== 5. SPATIAL CHUNKED STREAMING (300,000+ CORPSES -> FRUSTUM-CULLED GPU VIEWPORT!) ====================
 const zInst = {};
 const flyGibInst = {};
 const permGibInst = {};
@@ -291,19 +452,18 @@ let corpseBodyInst = null;
 let bloodGlobInst = null;
 let pineInst = null, oakInst = null, grassInst = null, fireConeInst = null, rubbleInst = null;
 
-// Unlimited-feel 300,000+ permanent world storage in 16x16 (100m x 100m) spatial chunks (~19MB RAM max),
-// dynamically streamed into lightweight GPU viewport budgets ONLY for chunks inside the camera frustum!
 const STREAM_GRID = 16;
 const STREAM_CELL = WORLD_SPAN / STREAM_GRID;
 const MAX_WORLD_CORPSES = 300000;
-const VIS_BODY_BUDGET = 3600;     // Max fallen whole corpses rendered on GPU per frame (in camera view)
-const VIS_GIB_BUDGET = 1200;      // Max severed limbs per gib type (x4 = 4,800) rendered on GPU per frame
+const VIS_BODY_BUDGET = 3600;
+const VIS_GIB_BUDGET = 1200;
 const BLOOD_GLOB_CAP = 2200;
 const TREE_CAP = 420, GRASS_CAP = 2600, FIRE_VIS_CAP = 650, RUBBLE_CAP = 360;
 
 const dummy = new THREE.Object3D();
 const pileHeightMap = new Map();
 const camFrustum = new THREE.Frustum();
+const pipFrustum = new THREE.Frustum();
 const camProjView = new THREE.Matrix4();
 const tmpSphere = new THREE.Sphere(new THREE.Vector3(), 4.5);
 
@@ -353,7 +513,7 @@ function pushBucketMat(bucket, matElements) {
 function getPileY(x, z) {
   const k = ((x / 3.0) | 0) + ',' + ((z / 3.0) | 0);
   const h = pileHeightMap.get(k) || 0;
-  pileHeightMap.set(k, Math.min(4.8, h + 0.11));
+  pileHeightMap.set(k, Math.min(4.8, h + 0.10));
   return getTerrainH(x, z) + h;
 }
 
@@ -366,9 +526,7 @@ function addPermanentGib(type, x, z, rx, ry, rz, s) {
   dummy.scale.setScalar(s);
   dummy.updateMatrix();
   pushBucketMat(ch.gibs[type], dummy.matrix.elements);
-  ch.total++;
-  S.permCorpses++;
-  streamDirty = true;
+  ch.total++; S.permCorpses++; streamDirty = true;
 }
 
 function addPermanentCorpseBody(x, z, rotY) {
@@ -381,9 +539,7 @@ function addPermanentCorpseBody(x, z, rotY) {
   dummy.scale.set(1.0, 0.88, 1.0);
   dummy.updateMatrix();
   pushBucketMat(ch.body, dummy.matrix.elements);
-  ch.total++;
-  S.permCorpses++;
-  streamDirty = true;
+  ch.total++; S.permCorpses++; streamDirty = true;
 }
 
 function fillInstFromVisibleChunks(instMesh, budget, visChunks, getBucket) {
@@ -393,12 +549,10 @@ function fillInstFromVisibleChunks(instMesh, budget, visChunks, getBucket) {
     if (instMesh.count !== 0) { instMesh.count = 0; instMesh.instanceMatrix.needsUpdate = true; }
     return 0;
   }
-
   const dst = instMesh.instanceMatrix.array;
   let written = 0;
 
   if (totalAvail <= budget) {
-    // FAST PATH: Bulk native Float32Array.set() memcpy — 100% of every corpse in view rendered in <0.1ms!
     for (let i = 0; i < visChunks.length; i++) {
       const b = getBucket(visChunks[i].ch);
       if (b.count === 0) continue;
@@ -406,8 +560,6 @@ function fillInstFromVisibleChunks(instMesh, budget, visChunks, getBucket) {
       written += b.count;
     }
   } else {
-    // HIGH-ALTITUDE / DENSE BATTLEFIELD LOD STRIDE PATH:
-    // Closest chunks get full detail; farther chunks stride evenly so entire visible battlefield stays carpeted!
     const nearLimit = Math.floor(budget * 0.45);
     let idx = 0;
     for (; idx < visChunks.length && idx < 3 && written < nearLimit; idx++) {
@@ -445,25 +597,24 @@ function fillInstFromVisibleChunks(instMesh, budget, visChunks, getBucket) {
       }
     }
   }
-
   instMesh.count = written;
   instMesh.instanceMatrix.needsUpdate = true;
   return written;
 }
 
-function streamCorpsesInView() {
+function streamCorpsesInView(frustum = camFrustum, cx = S.camTx, cz = S.camTz, dist = S.camDist) {
   if (!corpseBodyInst || corpseChunks.length === 0) return;
-  const viewRange = Math.max(290, S.camDist * 2.5 + 150);
+  const viewRange = Math.max(290, dist * 2.5 + 150);
   const viewRangeSq = viewRange * viewRange;
   const visChunks = [];
 
   for (let i = 0; i < corpseChunks.length; i++) {
     const ch = corpseChunks[i];
     if (ch.total === 0) continue;
-    const dx = ch.midX - S.camTx, dz = ch.midZ - S.camTz;
+    const dx = ch.midX - cx, dz = ch.midZ - cz;
     const dSq = dx * dx + dz * dz;
     if (dSq > viewRangeSq) continue;
-    if (!camFrustum.intersectsBox(ch.box)) continue;
+    if (!frustum.intersectsBox(ch.box)) continue;
     visChunks.push({ ch, dSq });
   }
   visChunks.sort((a, b) => a.dSq - b.dSq);
@@ -472,20 +623,22 @@ function streamCorpsesInView() {
   for (const g of GIB_TYPES) {
     rendered += fillInstFromVisibleChunks(permGibInst[g], VIS_GIB_BUDGET, visChunks, (c) => c.gibs[g]);
   }
-  S.renderedCorpses = rendered;
-  streamDirty = false;
+  if (frustum === camFrustum) {
+    S.renderedCorpses = rendered;
+    streamDirty = false;
+  }
 }
 
-function updateCameraFrustum() {
-  camera.updateMatrixWorld();
-  camProjView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-  camFrustum.setFromProjectionMatrix(camProjView);
+function updateFrustumFor(cam, outFrustum) {
+  cam.updateMatrixWorld();
+  camProjView.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+  outFrustum.setFromProjectionMatrix(camProjView);
 }
 
 function initInstancedMeshes() {
   resetCorpseChunks();
   for (const t of ZOMBIE_TYPES) {
-    const im = new THREE.InstancedMesh(assets.instGeos['z_' + t], assets.mats.instancedZombie, Z_CAP[t]);
+    const im = new THREE.InstancedMesh(assets.instGeos['z_' + t], assets.zombieMats[t], Z_VIS_CAP[t]);
     im.castShadow = true; im.receiveShadow = true; im.frustumCulled = false; im.count = 0;
     instGroup.add(im);
     zInst[t] = im;
@@ -499,9 +652,7 @@ function initInstancedMeshes() {
     permGibInst[g] = perm;
   }
 
-  const corpseMat = assets.mats.instancedZombie.clone();
-  corpseMat.color = new THREE.Color(0x6e282c); corpseMat.roughness = 0.24;
-  corpseBodyInst = new THREE.InstancedMesh(assets.instGeos.z_walker, corpseMat, VIS_BODY_BUDGET);
+  corpseBodyInst = new THREE.InstancedMesh(assets.instGeos.z_walker, assets.mats.corpseBody, VIS_BODY_BUDGET);
   corpseBodyInst.receiveShadow = true; corpseBodyInst.frustumCulled = false; corpseBodyInst.count = 0;
   instGroup.add(corpseBodyInst);
 
@@ -512,11 +663,11 @@ function initInstancedMeshes() {
   );
   bloodGlobInst.frustumCulled = false; bloodGlobInst.count = 0; instGroup.add(bloodGlobInst);
 
-  pineInst = new THREE.InstancedMesh(assets.instGeos.tree_pine, assets.mats.instancedNature, TREE_CAP);
+  pineInst = new THREE.InstancedMesh(assets.instGeos.tree_pine, assets.mats.treePine, TREE_CAP);
   pineInst.castShadow = true; pineInst.receiveShadow = true; pineInst.frustumCulled = false; pineInst.count = 0;
   instGroup.add(pineInst);
 
-  oakInst = new THREE.InstancedMesh(assets.instGeos.tree_oak, assets.mats.instancedNature, TREE_CAP);
+  oakInst = new THREE.InstancedMesh(assets.instGeos.tree_oak, assets.mats.treeOak, TREE_CAP);
   oakInst.castShadow = true; oakInst.receiveShadow = true; oakInst.frustumCulled = false; oakInst.count = 0;
   instGroup.add(oakInst);
 
@@ -524,7 +675,6 @@ function initInstancedMeshes() {
   grassInst.receiveShadow = true; grassInst.frustumCulled = false; grassInst.count = 0;
   instGroup.add(grassInst);
 
-  // Wildfire roaring 3D flame plumes
   const fGeo = new THREE.ConeGeometry(2.6, 8.5, 6);
   fGeo.translate(0, 4.25, 0);
   fireConeInst = new THREE.InstancedMesh(
@@ -534,7 +684,6 @@ function initInstancedMeshes() {
   );
   fireConeInst.frustumCulled = false; fireConeInst.count = 0; instGroup.add(fireConeInst);
 
-  // Flying concrete rubble chunks from collapsing skyscrapers!
   rubbleInst = new THREE.InstancedMesh(
     new THREE.BoxGeometry(1.6, 1.2, 1.4),
     assets.mats.concrete,
@@ -544,69 +693,39 @@ function initInstancedMeshes() {
   instGroup.add(rubbleInst);
 }
 
-// ==================== 5. GAME STATE & SPATIAL HASH ====================
+// ==================== 6. GAME STATE ====================
 const S = {
   running: false, paused: false, finished: false, timeLeft: MATCH_SECONDS, elapsed: 0, simSpeed: 1,
-  kills: 0, funds: 150, draftCost: 350, level: 1, xp: 0, xpNext: 120,
-  bloodLiters: 0, permCorpses: 0, renderedCorpses: 0, destroyedBlds: 0, destroyedTrees: 0,
+  kills: 0, funds: 200, draftCost: 350, rerollCost: 120,
+  level: 1, xp: 0, xpNext: 800, pendingDrafts: 0, autoPop: false, lastAutoPopT: -99,
+  cardStacks: {},
+  bloodLiters: 0, permCorpses: 0, renderedCorpses: 0, renderedZombies: 0, destroyedBlds: 0, destroyedTrees: 0,
   combo: 0, comboT: 0, nukeFlash: 0, bloodVig: 0, flashLife: 0,
-  camTx: 0, camTz: 0, camYaw: 0.55, camPitch: 0.68, camDist: 165, camShake: 0,
-  followIdx: -1, rightDrag: false, lastM: { x: 0, y: 0 }, keys: new Set(),
-  upg: { tankMulti: 1, blastMul: 1.0, swordPow: 1.0, fireSpread: 1.0, fireDmg: 1.0, jetBombs: 8, fireRate: 1.0, unitSpd: 1.0, bloodChain: 0.0, nukeSats: 0, nukeCdMul: 1.0, nukeTimer: 5.0 },
+  camMode: 'chase', // 'free' | 'chase' (2nd-person over-the-shoulder action view!)
+  camTx: 0, camTz: 0, camYaw: 0.55, camPitch: 0.52, camDist: 95, camShake: 0,
+  followIdx: 0, pipIdx: 1, pipOpen: true,
+  rightDrag: false, lastM: { x: 0, y: 0 }, keys: new Set(),
+  upg: {},
   rivals: [],
-  units: [], zombies: [], bosses: [], buildings: [], trees: [], grassTufts: [], fuelTanks: [],
-  shells: [], missiles: [], rains: [], nukes: [], mushrooms: [], fireballs: [], rings: [], bolts: [],
+  units: [], bosses: [], buildings: [], trees: [], grassTufts: [], fuelTanks: [],
+  shells: [], missiles: [], rains: [], nukes: [], mushrooms: [], fireballs: [], rings: [], bolts: [], beams: [],
   smokePuffs: [], bloodGlobs: [], bloodPops: [], gibs: [], rubble: [],
 };
 
-const CELL = 20;
-let zGrid = new Map();
-function rebuildGrid() {
-  zGrid = new Map();
-  for (let i = 0; i < S.zombies.length; i++) {
-    const zb = S.zombies[i];
-    if (zb.dead) continue;
-    const k = ((zb.x / CELL) | 0) + ',' + ((zb.z / CELL) | 0);
-    let arr = zGrid.get(k);
-    if (!arr) { arr = []; zGrid.set(k, arr); }
-    arr.push(zb);
-  }
+function resetUpgrades() {
+  S.upg = {
+    tankMulti: 1, blastMul: 1.0, craterMul: 1.0, clusterLvl: 0, mgPow: 1.0,
+    heliRockets: 6, jetBombs: 10, kaijuPow: 1.0, swordPow: 1.0, thunderLvl: 0,
+    teslaChain: 10, teslaDmg: 1.0, teslaBlast: 0,
+    fireSpread: 1.0, fireDmg: 1.0, fireRate: 1.0, unitSpd: 1.0,
+    dmgMul: 1.0, bossMul: 1.0, bossBonusDraft: false, fundMul: 1.0,
+    bloodChain: 0.0, chainRad: 13, chainDmg: 240, bldBomb: 0,
+    nukeSats: 0, nukeCdMul: 1.0, nukeTimer: 6.0,
+    ionLvl: 0, ionTimer: 4.0, meteorLvl: 0, meteorTimer: 5.0,
+  };
+  S.cardStacks = {};
 }
-function queryGrid(cx, cz, rad, cb) {
-  const minX = ((cx - rad) / CELL) | 0, maxX = ((cx + rad) / CELL) | 0;
-  const minZ = ((cz - rad) / CELL) | 0, maxZ = ((cz + rad) / CELL) | 0;
-  for (let gx = minX; gx <= maxX; gx++) {
-    for (let gz = minZ; gz <= maxZ; gz++) {
-      const arr = zGrid.get(gx + ',' + gz);
-      if (!arr) continue;
-      for (let i = 0; i < arr.length; i++) cb(arr[i]);
-    }
-  }
-}
-
-function findDensestTarget(fromX, fromZ, maxDist = 1600) {
-  // Sample 16 random live zombies or bosses and pick the cluster with highest nearby density!
-  let bestX = (Math.random() - 0.5) * 600, bestZ = (Math.random() - 0.5) * 600, bestScore = -1;
-  for (const b of S.bosses) {
-    const d = Math.hypot(b.x - fromX, b.z - fromZ);
-    if (d < maxDist) {
-      const sc = 40 - d * 0.03;
-      if (sc > bestScore) { bestScore = sc; bestX = b.x; bestZ = b.z; }
-    }
-  }
-  const n = S.zombies.length;
-  for (let k = 0; k < Math.min(18, n); k++) {
-    const zb = S.zombies[(Math.random() * n) | 0];
-    if (!zb || zb.dead) continue;
-    const d = Math.hypot(zb.x - fromX, zb.z - fromZ);
-    if (d > maxDist) continue;
-    const cellArr = zGrid.get(((zb.x / CELL) | 0) + ',' + ((zb.z / CELL) | 0));
-    const density = cellArr ? cellArr.length : 1;
-    const sc = density * 2.2 - d * 0.045;
-    if (sc > bestScore) { bestScore = sc; bestX = zb.x; bestZ = zb.z; }
-  }
-  return { x: bestX, z: bestZ };
-}
+resetUpgrades();
 
 function feed(txt, cls = '') {
   const d = document.createElement('div');
@@ -616,21 +735,39 @@ function feed(txt, cls = '') {
   while ($('feed-list').children.length > 4) $('feed-list').removeChild($('feed-list').lastChild);
 }
 
+function updatePendingDraftUI() {
+  const btn = $('btn-pending-draft');
+  if (S.pendingDrafts > 0) {
+    btn.classList.remove('hidden');
+    $('pending-text').textContent = `🎁 领取肉鸽进化 ×${S.pendingDrafts}`;
+  } else {
+    btn.classList.add('hidden');
+  }
+}
+
 let popT = null;
-function addKills(n) {
+function addKills(n, killerUnit = null) {
   if (n <= 0) return;
+  if (killerUnit) killerUnit.kills += n;
   S.kills += n; S.xp += n; S.combo += n; S.comboT = 3.5;
   $('combo-box').classList.remove('hidden');
   $('combo-num').textContent = 'x' + S.combo;
   $('combo-num').classList.add('pop');
   clearTimeout(popT); popT = setTimeout(() => $('combo-num').classList.remove('pop'), 85);
-  $('combo-rank').textContent = S.combo >= 1500 ? '☢️ WORLD ENDER!!' : S.combo >= 600 ? '🩸 EXTINCTION!!' : S.combo >= 200 ? '🔥 MASSACRE!!' : 'SLAUGHTER';
+  $('combo-rank').textContent = S.combo >= 3000 ? '☢️ WORLD ENDER!!' : S.combo >= 1200 ? '🩸 EXTINCTION!!' : S.combo >= 350 ? '🔥 MASSACRE!!' : 'SLAUGHTER';
 
-  if (S.xp >= S.xpNext && !S.paused && !S.finished) {
+  // Smooth exponential pacing (800 -> 1800 -> 3200 -> 5200...) + Non-interruptive pending queue!
+  while (S.xp >= S.xpNext && !S.finished) {
     S.xp -= S.xpNext;
     S.level++;
-    S.xpNext = Math.floor(120 + S.level * 95 + S.level * S.level * 12);
-    openRoguelikeDraft(`🎉 军团升级 LV.${S.level}！三选一肉鸽强化 [按 1 / 2 / 3]`);
+    S.xpNext = Math.floor(800 + (S.level - 1) * 1000 + Math.pow(S.level - 1, 2) * 350);
+    S.pendingDrafts++;
+    feed(`🎉 军团升至 LV.${S.level}！获得 1 次肉鸽进化（当前待领 ×${S.pendingDrafts} · 按 [E] 随时三选一）`, 'amber');
+    updatePendingDraftUI();
+  }
+  if (S.autoPop && S.pendingDrafts > 0 && !S.paused && !S.finished && (S.elapsed - S.lastAutoPopT) >= 16.0) {
+    S.lastAutoPopT = S.elapsed;
+    openPendingDraft();
   }
 }
 
@@ -639,7 +776,7 @@ function triggerFlash(x, y, z, hex, intensity = 38, dur = 0.22) {
   S.flashLife = Math.max(S.flashLife, dur);
 }
 
-// ==================== 6. PROCEDURAL 1,600m WORLD GENERATION (TERRAIN + TOWNS + FORESTS + GRASS + 3,000 ZOMBIES) ====================
+// ==================== 7. PROCEDURAL 1,600m WORLD + 24,000 DENSE LIVING ZOMBIES ====================
 function clearGroup(g) { while (g.children.length) g.remove(g.children[0]); }
 
 function generateRandomWorld(seed) {
@@ -650,18 +787,19 @@ function generateRandomWorld(seed) {
   if (Math.hypot(windX, windZ) < 0.3) { windX = 0.8; windZ = 0.4; }
 
   clearGroup(worldGroup); clearGroup(entityGroup); clearGroup(fxGroup);
-  S.units = []; S.zombies = []; S.bosses = []; S.buildings = []; S.trees = []; S.grassTufts = []; S.fuelTanks = [];
+  S.units = []; S.bosses = []; S.buildings = []; S.trees = []; S.grassTufts = []; S.fuelTanks = [];
   S.shells = []; S.missiles = []; S.rains = []; S.nukes = []; S.mushrooms = []; S.fireballs = []; S.rings = [];
-  S.bolts = []; S.smokePuffs = []; S.bloodGlobs = []; S.bloodPops = []; S.gibs = []; S.rubble = [];
+  S.bolts = []; S.beams = []; S.smokePuffs = []; S.bloodGlobs = []; S.bloodPops = []; S.gibs = []; S.rubble = [];
+  zCount = 0; zDead.fill(0);
   activeFireCells = []; pileHeightMap.clear();
   resetCorpseChunks();
-  S.permCorpses = 0; S.renderedCorpses = 0;
+  S.permCorpses = 0; S.renderedCorpses = 0; S.renderedZombies = 0;
   for (const t of ZOMBIE_TYPES) zInst[t].count = 0;
   for (const g of GIB_TYPES) { flyGibInst[g].count = 0; permGibInst[g].count = 0; }
   corpseBodyInst.count = 0;
   bloodGlobInst.count = 0; fireConeInst.count = 0; rubbleInst.count = 0;
 
-  // 1. Build 1,600m x 1,600m Deformable 3D Terrain Mesh
+  // 1. Deformable 3D Terrain
   terrainGeo = new THREE.PlaneGeometry(WORLD_SPAN, WORLD_SPAN, TERRAIN_SEGS, TERRAIN_SEGS);
   terrainGeo.rotateX(-Math.PI / 2);
   const pos = terrainGeo.attributes.position;
@@ -673,7 +811,6 @@ function generateRandomWorld(seed) {
   }
   terrainGeo.computeVertexNormals();
 
-  // Paint procedural 2048px base ground: wild olive/green prairies, dry hills, cross-highways, concrete town pads!
   surfCtx.fillStyle = '#485935';
   surfCtx.fillRect(0, 0, SURF_TEX, SURF_TEX);
   for (let i = 0; i < 420; i++) {
@@ -681,7 +818,6 @@ function generateRandomWorld(seed) {
     surfCtx.fillStyle = i % 3 === 0 ? 'rgba(92, 98, 52, 0.25)' : i % 3 === 1 ? 'rgba(52, 74, 38, 0.28)' : 'rgba(84, 72, 52, 0.22)';
     surfCtx.beginPath(); surfCtx.arc(px, py, r, 0, Math.PI * 2); surfCtx.fill();
   }
-  // Cross highways (asphalt gray + faded yellow centerlines)
   const hwW = (44 / WORLD_SPAN) * SURF_TEX;
   surfCtx.fillStyle = '#3d4247';
   surfCtx.fillRect(SURF_TEX * 0.5 - hwW * 0.5, 0, hwW, SURF_TEX);
@@ -690,7 +826,6 @@ function generateRandomWorld(seed) {
   surfCtx.beginPath(); surfCtx.moveTo(SURF_TEX * 0.5, 0); surfCtx.lineTo(SURF_TEX * 0.5, SURF_TEX);
   surfCtx.moveTo(0, SURF_TEX * 0.5); surfCtx.lineTo(SURF_TEX, SURF_TEX * 0.5); surfCtx.stroke();
 
-  // Initialize 80x80 flammable grass wildfire grid
   for (let cz = 0; cz < FIRE_GRID; cz++) {
     const wz = (cz + 0.5) * FIRE_CELL - WORLD_HALF;
     for (let cx = 0; cx < FIRE_GRID; cx++) {
@@ -702,17 +837,16 @@ function generateRandomWorld(seed) {
     }
   }
 
-  // 2. Generate 6 Random Urban Towns (110+ DESTRUCTIBLE High-Rise Buildings!) + 16 Exploding Fuel Tanks
+  // 2. 6 Urban Towns (110+ Destructible Baked Skyscrapers + 18 Exploding Fuel Tanks)
   const townCenters = [
     [0, 0],
-    [(rnd() - 0.5) * 400 - 340, (rnd() - 0.5) * 400 - 300],
-    [(rnd() - 0.5) * 400 + 340, (rnd() - 0.5) * 400 - 300],
-    [(rnd() - 0.5) * 400 - 340, (rnd() - 0.5) * 400 + 300],
-    [(rnd() - 0.5) * 400 + 340, (rnd() - 0.5) * 400 + 300],
-    [(rnd() - 0.5) * 900, (rnd() - 0.5) * 900],
+    [(rnd() - 0.5) * 380 - 340, (rnd() - 0.5) * 380 - 300],
+    [(rnd() - 0.5) * 380 + 340, (rnd() - 0.5) * 380 - 300],
+    [(rnd() - 0.5) * 380 - 340, (rnd() - 0.5) * 380 + 300],
+    [(rnd() - 0.5) * 380 + 340, (rnd() - 0.5) * 380 + 300],
+    [(rnd() - 0.5) * 860, (rnd() - 0.5) * 860],
   ];
   for (const [tcx, tcz] of townCenters) {
-    // Concrete town slab on surface canvas
     const u = (tcx + WORLD_HALF) / WORLD_SPAN * SURF_TEX;
     const v = (tcz + WORLD_HALF) / WORLD_SPAN * SURF_TEX;
     surfCtx.fillStyle = 'rgba(72, 76, 80, 0.78)';
@@ -739,8 +873,6 @@ function generateRandomWorld(seed) {
       const fIdx = worldToFireCell(bx, bz);
       if (fIdx >= 0) fireState[fIdx] = 3;
     }
-
-    // 2-3 Exploding Aviation Fuel Tanks per town!
     for (let f = 0; f < 3; f++) {
       const fx = tcx + (rnd() - 0.5) * 180, fz = tcz + (rnd() - 0.5) * 180;
       if (Math.abs(fx) < 28 || Math.abs(fz) < 28) continue;
@@ -751,7 +883,7 @@ function generateRandomWorld(seed) {
     }
   }
 
-  // 3. Generate 560+ Destructible Forest Trees (Pine & Oak clusters across hills & valleys!)
+  // 3. 560+ Organic Cycles-Baked Pine & Oak Trees
   for (let i = 0; i < 560; i++) {
     const tx = (rnd() - 0.5) * (WORLD_SPAN - 90);
     const tz = (rnd() - 0.5) * (WORLD_SPAN - 90);
@@ -767,7 +899,7 @@ function generateRandomWorld(seed) {
     });
   }
 
-  // 4. Generate 2,400 Flammable 3D Grass Tufts across the prairies!
+  // 4. 2,400 Flammable 3D Grass Tufts
   for (let i = 0; i < 2400; i++) {
     const gx = (rnd() - 0.5) * (WORLD_SPAN - 60);
     const gz = (rnd() - 0.5) * (WORLD_SPAN - 60);
@@ -789,62 +921,83 @@ function generateRandomWorld(seed) {
   terrainMesh.receiveShadow = true;
   worldGroup.add(terrainMesh);
 
-  // 5. PACK THE ENTIRE 1,600m WORLD WITH 4,000+ DENSE ZOMBIES + 6 COLOSSAL 32m-44m BOSSES!
-  populateHorde(4000, true);
+  // 5. PACK THE ENTIRE 1,600m WORLD WITH 24,000 DENSE LIVING ZOMBIES + 6 COLOSSAL BOSSES!
+  populateHorde(24000, true, townCenters);
   for (let b = 0; b < 6; b++) {
     const spec = BOSS_CATALOG[b % BOSS_CATALOG.length];
     const [tcx, tcz] = townCenters[b % townCenters.length];
-    const bx = tcx + (rnd() - 0.5) * 140 + (b === 0 ? 110 : 0);
-    const bz = tcz + (rnd() - 0.5) * 140 + (b === 0 ? -90 : 0);
-    spawnBossAt(spec, bx, bz);
+    spawnBossAt(spec, tcx + (rnd() - 0.5) * 140 + (b === 0 ? 95 : 0), tcz + (rnd() - 0.5) * 140 + (b === 0 ? -75 : 0));
   }
-  S.followIdx = -1;
-  S.camTx = 0; S.camTz = 0;
+  rebuildZombieHeatmap();
+  S.camTx = 0; S.camTz = 0; S.camDist = 110;
   syncNatureInstanced(false);
-  // Immediately render spawned zombies so the start screen backdrop is packed with hordes!
-  const initCounts = {};
-  for (const t of ZOMBIE_TYPES) initCounts[t] = 0;
-  for (const zb of S.zombies) {
-    const idx = initCounts[zb.type];
-    if (idx < Z_CAP[zb.type]) {
-      dummy.position.set(zb.x, zb.y, zb.z);
-      dummy.rotation.set(0, zb.rotY, 0);
-      dummy.scale.setScalar(1);
-      dummy.updateMatrix();
-      zInst[zb.type].setMatrixAt(idx, dummy.matrix);
-      initCounts[zb.type] = idx + 1;
-    }
-  }
-  for (const t of ZOMBIE_TYPES) { zInst[t].count = initCounts[t]; zInst[t].instanceMatrix.needsUpdate = true; }
+  renderInitialZombiesSnapshot();
 }
 
-function populateHorde(count, everywhere = true) {
-  const weights = [
-    ['walker', 0.34], ['sprinter', 0.16], ['crawler', 0.08], ['hazmat', 0.08],
-    ['riot', 0.06], ['boomer', 0.06], ['spitter', 0.04], ['leaper', 0.05],
-    ['ram', 0.03], ['bomber', 0.04], ['flyer', 0.04], ['necro', 0.02],
-  ];
-  // Create dense megaclusters across cities & plains so it truly looks packed with zombies!
+function populateHorde(count, everywhere = true, townCenters = null) {
+  // Dense World-War-Z megaclusters along central highways, towns, and prairies!
   const clusters = [];
-  for (let c = 0; c < 18; c++) {
-    const r = everywhere ? (90 + Math.random() * 640) : (260 + Math.random() * 480);
-    const a = Math.random() * Math.PI * 2;
-    clusters.push([Math.cos(a) * r, Math.sin(a) * r]);
-  }
-  for (const [type, w] of weights) {
-    const n = Math.floor(count * w);
-    for (let i = 0; i < n; i++) {
-      if (S.zombies.length >= 4200) return;
-      const cl = clusters[i % clusters.length];
-      const zx = Math.max(-WORLD_HALF + 20, Math.min(WORLD_HALF - 20, cl[0] + (Math.random() - 0.5) * 140));
-      const zz = Math.max(-WORLD_HALF + 20, Math.min(WORLD_HALF - 20, cl[1] + (Math.random() - 0.5) * 140));
-      const sp = Z_SPEC[type];
-      S.zombies.push({
-        type, x: zx, y: getTerrainH(zx, zz) + sp.y, z: zz,
-        hp: sp.hp, spd: sp.spd * (0.85 + Math.random() * 0.3), r: sp.r, rw: sp.rw,
-        rotY: Math.random() * 6.28, dead: false, burning: 0, ph: Math.random() * 6.28,
-      });
+  if (everywhere) {
+    // Guarantee huge thick swarms right around center & highways so action begins in 1 second!
+    clusters.push([75, 0], [-75, 0], [0, 75], [0, -75], [140, 120], [-140, -120], [140, -120], [-140, 120]);
+    if (townCenters) for (const tc of townCenters) clusters.push([tc[0], tc[1]]);
+    for (let c = 0; c < 30; c++) {
+      const r = 130 + Math.random() * 610;
+      const a = Math.random() * Math.PI * 2;
+      clusters.push([Math.cos(a) * r, Math.sin(a) * r]);
     }
+  } else {
+    for (let c = 0; c < 20; c++) {
+      const r = 200 + Math.random() * 540;
+      const a = Math.random() * Math.PI * 2;
+      clusters.push([Math.cos(a) * r, Math.sin(a) * r]);
+    }
+  }
+
+  for (let ti = 0; ti < Z_SPEC_LIST.length; ti++) {
+    const sp = Z_SPEC_LIST[ti];
+    const n = Math.floor(count * sp.w);
+    for (let k = 0; k < n; k++) {
+      if (zCount >= Z_MAX) return;
+      const cl = clusters[(k + ti * 7) % clusters.length];
+      // Tight dense packs (spread ~65m) so zombies look truly wall-to-wall!
+      const ang = Math.random() * Math.PI * 2;
+      const rad = Math.sqrt(Math.random()) * 78;
+      const zx = Math.max(-WORLD_HALF + 18, Math.min(WORLD_HALF - 18, cl[0] + Math.cos(ang) * rad));
+      const zz = Math.max(-WORLD_HALF + 18, Math.min(WORLD_HALF - 18, cl[1] + Math.sin(ang) * rad));
+      const idx = zCount++;
+      zType[idx] = ti;
+      zX[idx] = zx; zZ[idx] = zz;
+      zY[idx] = getTerrainH(zx, zz) + sp.y;
+      zHp[idx] = sp.hp;
+      zSpd[idx] = sp.spd * (0.85 + Math.random() * 0.3);
+      zRotY[idx] = Math.random() * 6.28;
+      zBurn[idx] = 0;
+      zPh[idx] = Math.random() * 6.28;
+      zDead[idx] = 0;
+    }
+  }
+}
+
+function renderInitialZombiesSnapshot() {
+  const counts = new Int32Array(ZOMBIE_TYPES.length);
+  for (let i = 0; i < zCount; i++) {
+    if (zDead[i]) continue;
+    const dx = zX[i] - S.camTx, dz = zZ[i] - S.camTz;
+    if (dx * dx + dz * dz > 420 * 420) continue;
+    const ti = zType[i];
+    const key = ZOMBIE_TYPES[ti];
+    if (counts[ti] >= Z_VIS_CAP[key]) continue;
+    dummy.position.set(zX[i], zY[i], zZ[i]);
+    dummy.rotation.set(0, zRotY[i], 0);
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    zInst[key].setMatrixAt(counts[ti]++, dummy.matrix);
+  }
+  for (let ti = 0; ti < ZOMBIE_TYPES.length; ti++) {
+    const key = ZOMBIE_TYPES[ti];
+    zInst[key].count = counts[ti];
+    zInst[key].instanceMatrix.needsUpdate = true;
   }
 }
 
@@ -855,7 +1008,7 @@ function spawnBossAt(spec, bx, bz) {
   S.bosses.push({ ...spec, mesh: m, x: bx, z: bz, maxHp: spec.hp, stepT: 0 });
 }
 
-// ==================== 7. DESTRUCTION, EXPLOSIONS & JUICY BLOOD SEA ====================
+// ==================== 8. DESTRUCTION, CHAIN LIGHTNING, EXPLOSIONS & JUICY BLOOD SEA ====================
 function spawnSmoke(x, y, z, scale = 7, isBloodMist = false, life = 2.0) {
   if (S.smokePuffs.length >= 190) {
     const old = S.smokePuffs.shift(); fxGroup.remove(old.mesh); old.mat.dispose();
@@ -891,17 +1044,46 @@ function spawnBloodPop(x, y, z, maxR = 2.8) {
 }
 
 function spawnFireball(x, y, z, maxS, hex = 0xff5a14) {
-  if (S.fireballs.length >= 75) { const old = S.fireballs.shift(); fxGroup.remove(old.mesh); }
+  if (S.fireballs.length >= 85) { const old = S.fireballs.shift(); fxGroup.remove(old.mesh); }
   const m = new THREE.Mesh(sphereGeo, new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.84, depthWrite: false }));
   m.position.set(x, y, z); m.scale.setScalar(0.6); fxGroup.add(m);
-  S.fireballs.push({ mesh: m, maxS, life: 0.36, maxL: 0.36 });
-  spawnSmoke(x + (Math.random() - 0.5) * 4, y + 2, z + (Math.random() - 0.5) * 4, maxS * 2.4, false, 2.5);
+  S.fireballs.push({ mesh: m, maxS, life: 0.34, maxL: 0.34 });
+  if (Math.random() < 0.55) spawnSmoke(x + (Math.random() - 0.5) * 4, y + 2, z + (Math.random() - 0.5) * 4, maxS * 2.2, false, 2.2);
 }
 
 function spawnRing(x, z, maxR, hex = 0xd9b890) {
   const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }));
   m.position.set(x, getTerrainH(x, z) + 0.5, z); fxGroup.add(m);
-  S.rings.push({ mesh: m, maxR, life: 0.5, maxL: 0.5 });
+  S.rings.push({ mesh: m, maxR, life: 0.48, maxL: 0.48 });
+}
+
+function spawnLightningArc(x1, y1, z1, x2, y2, z2, hex = 0x5eeeff) {
+  if (S.bolts.length >= 90) { const old = S.bolts.shift(); fxGroup.remove(old.line); old.line.geometry.dispose(); }
+  const pts = [];
+  for (let i = 0; i <= 5; i++) {
+    const t = i / 5;
+    const j = (i === 0 || i === 5) ? 0 : 1.8;
+    pts.push(new THREE.Vector3(
+      x1 + (x2 - x1) * t + (Math.random() - 0.5) * j,
+      y1 + (y2 - y1) * t + (Math.random() - 0.5) * j,
+      z1 + (z2 - z1) * t + (Math.random() - 0.5) * j
+    ));
+  }
+  const geo = new THREE.BufferGeometry().setFromPoints(pts);
+  const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: hex }));
+  fxGroup.add(line);
+  S.bolts.push({ line, life: 0.14 });
+}
+
+function spawnBeamColumn(x, z, rad, hex = 0x48e8ff, dur = 0.7) {
+  const y0 = getTerrainH(x, z);
+  const m = new THREE.Mesh(
+    new THREE.CylinderGeometry(rad, rad * 1.4, 240, 12, 1, true),
+    new THREE.MeshBasicMaterial({ color: hex, transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false })
+  );
+  m.position.set(x, y0 + 120, z);
+  fxGroup.add(m);
+  S.beams.push({ mesh: m, life: dur, maxL: dur });
 }
 
 function spawnRubble(x, y, z, count = 14) {
@@ -917,81 +1099,88 @@ function spawnRubble(x, y, z, count = 14) {
   }
 }
 
-function killZombie(zb, force = 20, gibParts = 2, allowChain = true) {
-  if (zb.dead) return;
-  zb.dead = true;
-  S.funds += zb.rw;
+function killZombieIdx(zi, force = 20, gibParts = 2, allowChain = true, killerUnit = null) {
+  if (zDead[zi]) return;
+  zDead[zi] = 1;
+  const ti = zType[zi], sp = Z_SPEC_LIST[ti];
+  const x = zX[zi], y = zY[zi], z = zZ[zi], rotY = zRotY[zi];
+
+  S.funds += sp.rw * S.upg.fundMul;
   S.bloodLiters += 7.5 + Math.random() * 4.5;
-  S.bloodVig = Math.min(0.85, S.bloodVig + 0.015);
+  S.bloodVig = Math.min(0.85, S.bloodVig + 0.009);
 
-  paintSurface(zb.x, zb.z, 4.4 + Math.random() * 3.0, 'blood', 5);
-  if (Math.random() < 0.45) spawnBloodPop(zb.x, zb.y + 1.0, zb.z, 2.4 + Math.random() * 1.4);
-  if (Math.random() < 0.35) spawnSmoke(zb.x, zb.y + 1.2, zb.z, 4.6, true, 0.85);
-  if (zb.type !== 'flyer') addPermanentCorpseBody(zb.x, zb.z, zb.rotY);
+  paintSurface(x, z, 4.2 + Math.random() * 2.8, 'blood', 4);
+  if (Math.random() < 0.32) spawnBloodPop(x, y + 1.0, z, 2.3 + Math.random() * 1.4);
+  if (Math.random() < 0.25) spawnSmoke(x, y + 1.2, z, 4.5, true, 0.8);
+  if (sp.key !== 'flyer') addPermanentCorpseBody(x, z, rotY);
 
+  // Only spawn flying 3D gib physics if within 320m of main camera (off-screen kills deposit directly to chunks!)
+  const nearCam = (x - S.camTx) ** 2 + (z - S.camTz) ** 2 < 320 * 320;
   for (let i = 0; i < gibParts; i++) {
-    if (S.gibs.length >= 340) {
-      const old = S.gibs.shift();
-      addPermanentGib(old.type, old.x, old.z, old.rx, old.ry, old.rz, old.s);
-    }
     const type = GIB_TYPES[Math.floor(Math.random() * GIB_TYPES.length)];
-    const a = Math.random() * Math.PI * 2, sp = (0.38 + Math.random() * 0.95) * force;
-    S.gibs.push({
-      type, x: zb.x, y: zb.y + 0.9, z: zb.z,
-      vx: Math.cos(a) * sp, vy: 7 + Math.random() * force * 0.78, vz: Math.sin(a) * sp,
-      rx: Math.random() * 6, ry: Math.random() * 6, rz: Math.random() * 6,
-      sx: (Math.random() - 0.5) * 18, sz: (Math.random() - 0.5) * 18,
-      s: type === 'gore_gib' ? 1.15 : 1.12, bounces: 0, life: 3.0,
-    });
+    if (!nearCam || S.gibs.length >= 320) {
+      addPermanentGib(type, x + (Math.random() - 0.5) * 3.5, z + (Math.random() - 0.5) * 3.5, Math.random() * 6, Math.random() * 6, Math.random() * 6, 1.12);
+    } else {
+      const a = Math.random() * Math.PI * 2, spd = (0.38 + Math.random() * 0.95) * force;
+      S.gibs.push({
+        type, x, y: y + 0.9, z,
+        vx: Math.cos(a) * spd, vy: 7 + Math.random() * force * 0.78, vz: Math.sin(a) * spd,
+        rx: Math.random() * 6, ry: Math.random() * 6, rz: Math.random() * 6,
+        sx: (Math.random() - 0.5) * 18, sz: (Math.random() - 0.5) * 18,
+        s: type === 'gore_gib' ? 1.15 : 1.12, bounces: 0, life: 2.8,
+      });
+    }
   }
-  const drops = Math.min(8, 4 + gibParts * 2);
-  for (let i = 0; i < drops; i++) spawnBloodDroplet(zb.x, zb.y + 1.0, zb.z, force, i < 2);
-  sfx.splat();
+  if (nearCam) {
+    const drops = Math.min(6, 3 + gibParts);
+    for (let i = 0; i < drops; i++) spawnBloodDroplet(x, y + 1.0, z, force, i === 0);
+    sfx.splat();
+  }
 
   // Roguelike Blood-Plague Chain Detonation!
-  if (allowChain && (zb.type === 'boomer' || zb.type === 'bomber' || (S.upg.bloodChain > 0 && Math.random() < S.upg.bloodChain))) {
-    aoeDestruction(zb.x, zb.z, 13, 240, 26, 0xa80a10, false, 0, false);
+  if (allowChain && (sp.key === 'boomer' || sp.key === 'bomber' || (S.upg.bloodChain > 0 && Math.random() < S.upg.bloodChain))) {
+    aoeDestruction(x, z, S.upg.chainRad, S.upg.chainDmg, 26, 0xa80a10, false, 0, false, killerUnit);
   }
 }
 
-function aoeDestruction(cx, cz, rad, dmg, force, hex = 0xff5a14, ignite = true, craterDepth = 1.6, allowChain = true) {
+function aoeDestruction(cx, cz, rad, dmg, force, hex = 0xff5a14, ignite = true, craterDepth = 1.6, allowChain = true, killerUnit = null) {
   const effRad = rad * S.upg.blastMul;
+  const effDmg = dmg * S.upg.dmgMul;
   const cy = getTerrainH(cx, cz);
-  spawnFireball(cx, cy + 2.0, cz, Math.max(3.0, Math.min(26, effRad * 0.44)), hex);
+  spawnFireball(cx, cy + 2.0, cz, Math.max(3.0, Math.min(28, effRad * 0.44)), hex);
 
-  // 1. REAL 3D TERRAIN CRATER DEFORMATION!
-  if (craterDepth > 0.2 && effRad >= 8) {
-    deformTerrainCrater(cx, cz, Math.min(58, effRad * 0.72), craterDepth);
-  }
-  // 2. IGNITE FLAMMABLE GRASS WILDFIRE!
-  if (ignite) igniteGrass(cx, cz, effRad * 0.9);
+  if (craterDepth > 0.2 && effRad >= 8) deformTerrainCrater(cx, cz, Math.min(62, effRad * 0.72), craterDepth);
+  if (ignite) igniteGrass(cx, cz, effRad * 0.95);
 
-  // 3. DESTRUCTIBLE BUILDINGS (Collapse & crush zombies underneath!)
+  // Buildings collapse & crush zombies!
   for (const b of S.buildings) {
     if (b.dead || b.collapsing) continue;
     if (Math.hypot(b.x - cx, b.z - cz) < effRad + b.r) {
-      b.hp -= dmg;
+      b.hp -= effDmg;
       if (b.hp <= 0) {
         b.collapsing = true; b.collapseT = 0;
-        S.destroyedBlds++; S.funds += 65;
+        S.destroyedBlds++; S.funds += 65 * S.upg.fundMul;
         spawnRubble(b.x, b.baseY + b.h * 0.4, b.z, 18);
         for (let k = 0; k < 4; k++) spawnSmoke(b.x + (Math.random() - 0.5) * 14, b.baseY + 8 + k * 4, b.z + (Math.random() - 0.5) * 14, 18, false, 3.2);
         S.camShake = Math.max(S.camShake, 0.55);
         sfx.boom(1.3);
-        // Collapsing building crushes nearby zombies!
+        const crRad = S.upg.bldBomb > 0 ? 45 : 22;
+        if (S.upg.bldBomb > 0) spawnRing(b.x, b.z, 45, 0xff8838);
         let cr = 0;
-        queryGrid(b.x, b.z, 22, (zb) => { if (!zb.dead && Math.hypot(zb.x - b.x, zb.z - b.z) < 20) { killZombie(zb, 24, 2, false); cr++; } });
-        addKills(cr);
+        queryZombies(b.x, b.z, crRad, (zi) => {
+          if (Math.hypot(zX[zi] - b.x, zZ[zi] - b.z) < crRad) { killZombieIdx(zi, 26, 2, false, killerUnit); cr++; }
+        });
+        addKills(cr, killerUnit);
       }
     }
   }
 
-  // 4. DESTRUCTIBLE FOREST TREES (Topple, fly & catch fire!)
+  // Trees snap, fly & catch fire!
   for (const tr of S.trees) {
     if (tr.state !== 'stand') continue;
     const dx = tr.x - cx, dz = tr.z - cz, d = Math.hypot(dx, dz);
     if (d < effRad + 4) {
-      tr.hp -= dmg;
+      tr.hp -= effDmg;
       if (tr.hp <= 0) {
         tr.state = 'fall'; S.destroyedTrees++;
         tr.fallDir = Math.atan2(dx, dz);
@@ -1003,77 +1192,88 @@ function aoeDestruction(cx, cz, rad, dmg, force, hex = 0xff5a14, ignite = true, 
     }
   }
 
-  // 5. CHAIN-EXPLODING FUEL TANKS!
+  // Chain-exploding fuel tanks!
   for (const ft of S.fuelTanks) {
     if (ft.alive && Math.hypot(ft.x - cx, ft.z - cz) < effRad + 6) {
-      ft.hp -= dmg;
+      ft.hp -= effDmg;
       if (ft.hp <= 0) {
         ft.alive = false; worldGroup.remove(ft.mesh);
-        sfx.nuke(); S.camShake = Math.max(S.camShake, 1.5);
-        spawnRing(ft.x, ft.z, 44, 0xff8838);
-        aoeDestruction(ft.x, ft.z, 42, 1600, 44, 0xff5a14, true, 4.2, true);
-        feed('💥 城镇储油罐连环引爆！方圆 40 米夷为平地并引燃野火！', 'amber');
+        sfx.nuke(); S.camShake = Math.max(S.camShake, 1.4);
+        spawnRing(ft.x, ft.z, 46, 0xff8838);
+        aoeDestruction(ft.x, ft.z, 46, 1800, 44, 0xff5a14, true, 4.2, true, killerUnit);
+        feed('💥 城镇储油罐连环殉爆！方圆 46 米夷为平地！', 'amber');
       }
     }
   }
 
-  // 6. MASSACRE ZOMBIES & COLOSSAL BOSSES!
+  // Massacre Zombies via Zero-GC Spatial Linked List!
   let k = 0;
-  queryGrid(cx, cz, effRad + 2, (zb) => {
-    if (zb.dead) return;
-    if (Math.hypot(zb.x - cx, zb.z - cz) < effRad + zb.r) {
-      zb.hp -= dmg;
-      if (ignite) zb.burning = 5.0;
-      if (zb.hp <= 0) { killZombie(zb, force, effRad > 30 ? 1 : 2, allowChain); k++; }
+  const r2Check = (effRad + 1.5) * (effRad + 1.5);
+  queryZombies(cx, cz, effRad + 2, (zi) => {
+    const dx = zX[zi] - cx, dz = zZ[zi] - cz;
+    if (dx * dx + dz * dz < r2Check) {
+      zHp[zi] -= effDmg;
+      if (ignite) zBurn[zi] = 5.5;
+      if (zHp[zi] <= 0) {
+        killZombieIdx(zi, force, effRad > 32 ? 1 : 2, allowChain, killerUnit);
+        k++;
+      }
     }
   });
+
+  // Damage Colossal Bosses!
   for (let i = S.bosses.length - 1; i >= 0; i--) {
     const b = S.bosses[i];
     if (Math.hypot(b.x - cx, b.z - cz) < effRad + b.r) {
-      b.hp -= dmg;
+      b.hp -= effDmg * S.upg.bossMul;
       if (b.hp <= 0) {
-        paintSurface(b.x, b.z, 32, 'blood', 20); S.bloodLiters += 700;
+        paintSurface(b.x, b.z, 34, 'blood', 20); S.bloodLiters += 750;
         spawnBloodPop(b.x, getTerrainH(b.x, b.z) + 12, b.z, 18);
-        for (let d = 0; d < 45; d++) spawnBloodDroplet(b.x, getTerrainH(b.x, b.z) + 12, b.z, 36, true);
+        for (let d = 0; d < 40; d++) spawnBloodDroplet(b.x, getTerrainH(b.x, b.z) + 12, b.z, 36, true);
         for (let g = 0; g < 22; g++) addPermanentGib(GIB_TYPES[g % 4], b.x + (Math.random() - 0.5) * 18, b.z + (Math.random() - 0.5) * 18, Math.random() * 6, Math.random() * 6, Math.random() * 6, 2.2);
         entityGroup.remove(b.mesh); S.bosses.splice(i, 1);
-        S.funds += b.rw; k += 120; sfx.nuke(); S.camShake = 2.0;
-        feed(`🏆 ${b.name} 被我军轰成血海！击杀 +120 · 战功 +$${b.rw}！`, 'green');
+        S.funds += b.rw * S.upg.fundMul; k += 220; sfx.nuke(); S.camShake = 2.0;
+        if (S.upg.bossBonusDraft) { S.pendingDrafts++; updatePendingDraftUI(); }
+        feed(`🏆 ${b.name} 被轰成血海！击杀 +220 · 战功 +$${Math.floor(b.rw * S.upg.fundMul)}！`, 'green');
       }
     }
   }
-  addKills(k);
+  addKills(k, killerUnit);
 }
 
-// ==================== 8. AUTONOMOUS INVASION ARMY SPAWNING (ZERO MANUAL CONTROL!) ====================
+// ==================== 9. 8 AUTONOMOUS UNIT CLASSES + CLICKABLE SECOND-PERSON CAMERA SWITCHER ====================
+let unitIdSeq = 1;
 function spawnUnit(type, count = 1) {
+  const meta = UNIT_META[type];
+  if (!meta) return;
   for (let i = 0; i < count; i++) {
     const a = Math.random() * Math.PI * 2;
-    const dist = 16 + Math.random() * 38;
+    const dist = 16 + Math.random() * 42;
     const ux = Math.cos(a) * dist, uz = Math.sin(a) * dist;
-    const uy = type === 'jet' ? 62 : type === 'cultivator' ? 16 : getTerrainH(ux, uz);
-    const modelMap = { tank: 'tank_m1a2', flamer: 'flamer_tank', jet: 'fighter_jet', cultivator: 'cultivator', kaiju: 'kaiju_mech' };
-    const mesh = assets.cloneModel(modelMap[type]);
-    if (type === 'jet') mesh.scale.setScalar(1.8);
-    if (type === 'cultivator') mesh.scale.setScalar(1.6);
+    const uy = type === 'jet' ? 58 : type === 'apache' ? 25 : type === 'cultivator' ? 16 : getTerrainH(ux, uz);
+    const mesh = assets.cloneModel(meta.model);
+    if (meta.scale !== 1.0) mesh.scale.setScalar(meta.scale);
     mesh.position.set(ux, uy, uz);
     entityGroup.add(mesh);
-    const t = findDensestTarget(ux, uz);
+    const t = findBestHordeCell(ux, uz, type, type !== 'jet');
     S.units.push({
-      type, mesh, x: ux, y: uy, z: uz, rotY: 0,
-      tx: t.x, tz: t.z, retargetT: 1.5 + Math.random() * 2, fireCd: 0.2 + Math.random() * 0.4,
-      step: Math.random() * 6, breathT: 0, treadT: 0,
+      id: unitIdSeq++, type, mesh, x: ux, y: uy, z: uz, rotY: 0,
+      tx: t.x, tz: t.z, targetCell: t.cell, retargetT: 1.5 + Math.random() * 1.5,
+      fireCd: 0.1 + Math.random() * 0.25, mgCd: 0.1,
+      step: Math.random() * 6, breathT: 0, treadT: 0, kills: 0,
     });
   }
+  if (S.units.length >= 2 && S.pipIdx === S.followIdx) S.pipIdx = (S.followIdx + 1) % S.units.length;
   updateRosterHUD();
 }
 
 function launchAutoNuke() {
-  const t = findDensestTarget(0, 0, 1600);
+  // Always lock onto the #1 DENSEST 50m sector on the entire 1,600m map!
+  const t = findBestHordeCell(0, 0, 'jet', false);
   const wh = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.4, 9, 12), new THREE.MeshStandardMaterial({ color: 0x2d3238, metalness: 0.8, roughness: 0.35 }));
-  wh.position.set(t.x, 190, t.z); fxGroup.add(wh);
-  S.nukes.push({ mesh: wh, x: t.x, y: 190, z: t.z });
-  feed('☢️ 轨道核打击卫星锁定最密尸海，战术核弹正在坠落！', 'danger');
+  wh.position.set(t.x, 195, t.z); fxGroup.add(wh);
+  S.nukes.push({ mesh: wh, x: t.x, y: 195, z: t.z });
+  feed('☢️ 轨道核卫星锁定全图最密尸海，战术核弹正在坠落！', 'danger');
 }
 
 function spawnMushroom(x, z) {
@@ -1089,20 +1289,72 @@ function spawnMushroom(x, z) {
 }
 
 function updateRosterHUD() {
-  const cnt = { tank: 0, flamer: 0, jet: 0, cultivator: 0, kaiju: 0 };
-  for (const u of S.units) cnt[u.type] = (cnt[u.type] || 0) + 1;
-  const pills = [];
-  if (cnt.tank) pills.push(`<span class="unit-pill">🚜 M1A2坦克 ×${cnt.tank}</span>`);
-  if (cnt.cultivator) pills.push(`<span class="unit-pill">⚔️ 御剑剑仙 ×${cnt.cultivator}</span>`);
-  if (cnt.flamer) pills.push(`<span class="unit-pill">🔥 喷火战车 ×${cnt.flamer}</span>`);
-  if (cnt.jet) pills.push(`<span class="unit-pill">✈️ F-22轰炸机 ×${cnt.jet}</span>`);
-  if (cnt.kaiju) pills.push(`<span class="unit-pill">🤖 22m巨兽 ×${cnt.kaiju}</span>`);
-  if (S.upg.nukeSats) pills.push(`<span class="unit-pill">☢️ 核卫星 ×${S.upg.nukeSats}</span>`);
-  $('roster-list').innerHTML = pills.join('') || '暂无单位';
+  const box = $('roster-list');
+  box.innerHTML = '';
+  if (S.units.length === 0) { box.textContent = '等待选择初始王牌...'; return; }
+  // Show clickable unit switcher pills (cap display at 18 + summary pill if huge army)
+  const limit = Math.min(S.units.length, 18);
+  for (let i = 0; i < limit; i++) {
+    const u = S.units[i];
+    const m = UNIT_META[u.type];
+    const btn = document.createElement('button');
+    btn.className = 'unit-pill' + (S.camMode === 'chase' && S.followIdx === i ? ' active-main' : '') + (S.pipOpen && S.pipIdx === i ? ' active-pip' : '');
+    btn.textContent = `${m.icon} ${m.label}#${u.id}`;
+    btn.title = '左键切主屏第二视角 · 右键切右下角副屏导播';
+    btn.addEventListener('click', () => selectMainChaseUnit(i));
+    btn.addEventListener('contextmenu', (e) => { e.preventDefault(); selectPipUnit(i); });
+    box.appendChild(btn);
+  }
+  if (S.units.length > limit) {
+    const more = document.createElement('span');
+    more.className = 'unit-pill';
+    more.textContent = `+${S.units.length - limit} 单位`;
+    box.appendChild(more);
+  }
+  if (S.upg.nukeSats > 0) {
+    const nk = document.createElement('span');
+    nk.className = 'unit-pill';
+    nk.textContent = `☢️ 核卫星 ×${S.upg.nukeSats}`;
+    box.appendChild(nk);
+  }
 }
 
-// ==================== 9. ROGUELIKE 3-CHOICE CARD DRAFT & STARTER SELECTION ====================
+function selectMainChaseUnit(idx) {
+  if (S.units.length === 0) return;
+  S.followIdx = ((idx % S.units.length) + S.units.length) % S.units.length;
+  S.camMode = 'chase';
+  const u = S.units[S.followIdx];
+  const m = UNIT_META[u.type];
+  S.camDist = m.chaseDist;
+  S.camPitch = 0.32;
+  // Auto-point PiP to a different unit so main + PiP always show two different battlefronts!
+  if (S.units.length > 1 && S.pipIdx === S.followIdx) {
+    S.pipIdx = (S.followIdx + 1) % S.units.length;
+  }
+  $('btn-cam-mode').textContent = `🎥 追尾:${m.icon}${m.label}#${u.id} [TAB切]`;
+  updateRosterHUD();
+}
+
+function selectPipUnit(idx) {
+  if (S.units.length === 0) return;
+  S.pipIdx = ((idx % S.units.length) + S.units.length) % S.units.length;
+  S.pipOpen = true;
+  $('pip-frame').classList.remove('hidden');
+  $('pip-restore').classList.add('hidden');
+  updateRosterHUD();
+}
+
+function setFreeGodView() {
+  S.camMode = 'free';
+  S.camPitch = 0.68;
+  S.camDist = Math.max(120, S.camDist);
+  $('btn-cam-mode').textContent = '🎥 自由上帝视角 [TAB切追尾]';
+  updateRosterHUD();
+}
+
+// ==================== 10. 36-CARD ROGUELIKE DRAFT + REROLL + STARTER SELECTION ====================
 let currentDraftOptions = [];
+let currentDraftKind = 'pending'; // 'pending' | 'paid'
 
 function renderStarterCards() {
   const grid = $('starter-cards');
@@ -1121,39 +1373,63 @@ function startMatchWithCard(card) {
   $('start-overlay').classList.add('hidden');
   $('result-overlay').classList.add('hidden');
   S.running = true; S.paused = false; S.finished = false;
-  S.timeLeft = MATCH_SECONDS; S.elapsed = 0; S.kills = 0; S.funds = 200; S.draftCost = 350;
-  S.level = 1; S.xp = 0; S.xpNext = 120; S.bloodLiters = 0; S.permCorpses = 0;
-  S.destroyedBlds = 0; S.destroyedTrees = 0; S.combo = 0; S.comboT = 0;
-  S.upg = { tankMulti: 1, blastMul: 1.0, swordPow: 1.0, fireSpread: 1.0, fireDmg: 1.0, jetBombs: 8, fireRate: 1.0, unitSpd: 1.0, bloodChain: 0.0, nukeSats: 0, nukeCdMul: 1.0, nukeTimer: 6.0 };
+  S.timeLeft = MATCH_SECONDS; S.elapsed = 0; S.kills = 0; S.funds = 250; S.draftCost = 350; S.rerollCost = 120;
+  S.level = 1; S.xp = 0; S.xpNext = 800; S.pendingDrafts = 0; S.lastAutoPopT = -99;
+  S.bloodLiters = 0; S.destroyedBlds = 0; S.destroyedTrees = 0; S.combo = 0; S.comboT = 0;
+  resetUpgrades();
   S.rivals = RIVALS_BASE.map((r) => ({ name: r.name, kills: 0, rate: r.rate * (0.85 + Math.random() * 0.35) }));
 
-  if (card.unit === 'nuke_combo') {
-    spawnUnit('tank', 2);
-    S.upg.nukeSats = 1;
-    launchAutoNuke();
-  } else {
-    spawnUnit(card.unit, card.count);
-  }
-  S.followIdx = 0; // Start by following your apex invasion unit!
-  $('btn-follow').textContent = '🎥 跟随王牌中 (点击切换)';
-  updateRosterHUD();
-  feed(`🚀 已派出【${card.name}】主动入侵 1,600m 丧尸世界！3 分钟屠杀竞赛开始！`, 'green');
+  unitIdSeq = 1;
+  card.fn();
+  selectMainChaseUnit(0);
+  if (S.units.length > 1) selectPipUnit(1);
+  else selectPipUnit(0);
+  updatePendingDraftUI();
+  feed(`🚀 已派出【${card.name}】主动入侵 24,000 活尸世界！按 TAB 切换部队第二视角！`, 'green');
 }
 
-function openRoguelikeDraft(titleText) {
-  S.paused = true;
-  $('draft-title').textContent = titleText;
+function rollThreeCards() {
+  // Weighted rarity roll across the 36-card pool
   const pool = [...ROGUE_CARDS].sort(() => Math.random() - 0.5).slice(0, 3);
   currentDraftOptions = pool;
   const box = $('draft-cards');
   box.innerHTML = '';
   pool.forEach((c, idx) => {
+    const lv = (S.cardStacks[c.id] || 0);
     const el = document.createElement('button');
     el.className = 'rogue-card ' + (c.rarity || '');
-    el.innerHTML = `<div class="rc-icon">${c.icon}</div><div class="rc-tag">${c.tag}</div><div class="rc-name">${c.name}</div><div class="rc-desc">${c.desc}</div><div class="rc-key">按 [${idx + 1}] 快速选择</div>`;
+    el.innerHTML = `
+      <div class="rc-top"><span class="rc-icon">${c.icon}</span>${lv > 0 ? `<span class="rc-lv">已叠 LV.${lv} → ${lv + 1}</span>` : `<span class="rc-lv">${(c.rarity || 'rare').toUpperCase()}</span>`}</div>
+      <div class="rc-tag">${c.tag}</div>
+      <div class="rc-name">${c.name}</div>
+      <div class="rc-desc">${c.desc}</div>
+      <div class="rc-key">按 [${idx + 1}] 快速选择</div>
+    `;
     el.addEventListener('click', () => pickDraftCard(idx));
     box.appendChild(el);
   });
+  $('btn-reroll').textContent = `🔄 刷新牌库 ($${S.rerollCost})`;
+  $('btn-reroll').disabled = S.funds < S.rerollCost;
+}
+
+function openPendingDraft() {
+  if (!S.running || S.finished || S.pendingDrafts <= 0) return;
+  currentDraftKind = 'pending';
+  S.paused = true;
+  $('draft-title').textContent = `🎁 肉鸽进化三选一（剩余待领 ×${S.pendingDrafts}） [按 1 / 2 / 3]`;
+  rollThreeCards();
+  $('draft-overlay').classList.remove('hidden');
+}
+
+function triggerPaidDraft() {
+  if (!S.running || S.paused || S.finished) return;
+  if (S.funds < S.draftCost) { feed(`战功不足！需要 $${S.draftCost}`, 'danger'); return; }
+  S.funds -= S.draftCost;
+  S.draftCost = Math.floor(S.draftCost * 1.18 + 75);
+  currentDraftKind = 'paid';
+  S.paused = true;
+  $('draft-title').textContent = '🃏 战功抽卡增援 · 36 卡肉鸽池三选一 [按 1 / 2 / 3]';
+  rollThreeCards();
   $('draft-overlay').classList.remove('hidden');
 }
 
@@ -1161,24 +1437,20 @@ function pickDraftCard(idx) {
   const c = currentDraftOptions[idx];
   if (!c) return;
   sfx.build();
+  S.cardStacks[c.id] = (S.cardStacks[c.id] || 0) + 1;
   c.apply();
+  if (currentDraftKind === 'pending' && S.pendingDrafts > 0) S.pendingDrafts--;
+  updatePendingDraftUI();
   updateRosterHUD();
-  feed(`🃏 肉鸽强化生效：【${c.name}】！`, 'cyan');
+  feed(`🃏 肉鸽卡牌生效：【${c.name}】(LV.${S.cardStacks[c.id]})！`, 'cyan');
   $('draft-overlay').classList.add('hidden');
   S.paused = false;
   currentDraftOptions = [];
 }
 
-function triggerPaidDraft() {
-  if (!S.running || S.paused || S.finished) return;
-  if (S.funds < S.draftCost) { feed(`战功不足！需要 $${S.draftCost}`, 'danger'); return; }
-  S.funds -= S.draftCost;
-  S.draftCost = Math.floor(S.draftCost * 1.25 + 80);
-  openRoguelikeDraft('🃏 战功抽卡增援 · 三选一 [按 1 / 2 / 3]');
-}
-
 function finishMatch() {
   S.finished = true; S.running = false;
+  $('pip-frame').classList.add('hidden');
   const all = [...S.rivals.map((r) => ({ name: r.name, kills: Math.floor(r.kills), me: false })), { name: '⭐ 我（当前指挥官）', kills: S.kills, me: true }];
   all.sort((a, b) => b.kills - a.kills);
   const myRank = all.findIndex((x) => x.me) + 1;
@@ -1187,26 +1459,51 @@ function finishMatch() {
     <div class="res-box"><span>累计屠杀丧尸</span><strong>${S.kills.toLocaleString()}</strong></div>
     <div class="res-box"><span>摧毁高楼 / 树木</span><strong>${S.destroyedBlds} / ${S.destroyedTrees}</strong></div>
     <div class="res-box"><span>制造血海总升数</span><strong>${Math.floor(S.bloodLiters).toLocaleString()} L</strong></div>
-    <div class="res-box"><span>永久堆叠尸山</span><strong>${S.permCorpses.toLocaleString()}</strong></div>
+    <div class="res-box"><span>30万库永久尸山</span><strong>${S.permCorpses.toLocaleString()}</strong></div>
   `;
   $('res-lb').innerHTML = all.map((r, i) => `<div class="lb-row ${r.me ? 'me' : ''}"><span>#${i + 1} ${r.name}</span><span>${r.kills.toLocaleString()} 杀</span></div>`).join('');
   $('result-overlay').classList.remove('hidden');
 }
 
-// ==================== 10. UI & CAMERA CONTROLS ====================
+// ==================== 11. UI, PiP & CAMERA CONTROLS ====================
 $('btn-draft').addEventListener('click', triggerPaidDraft);
-$('btn-more-z').addEventListener('click', () => { if (!S.running) return; populateHorde(600, false); feed('🧟 远端荒野新涌入 +600 尸潮！', 'danger'); });
+$('btn-pending-draft').addEventListener('click', openPendingDraft);
+$('btn-reroll').addEventListener('click', () => {
+  if (S.funds < S.rerollCost) return;
+  S.funds -= S.rerollCost;
+  S.rerollCost = Math.floor(S.rerollCost * 1.25 + 30);
+  sfx.build();
+  rollThreeCards();
+});
+$('btn-close-draft').addEventListener('click', () => {
+  if (currentDraftKind === 'paid') S.pendingDrafts++; // refund paid draft into pending queue!
+  updatePendingDraftUI();
+  $('draft-overlay').classList.add('hidden');
+  S.paused = false;
+  currentDraftOptions = [];
+});
+$('btn-more-z').addEventListener('click', () => {
+  if (!S.running) return;
+  populateHorde(3000, false);
+  rebuildZombieHeatmap();
+  feed('🧟 远端荒野疯狂涌入 +3,000 活尸海！', 'danger');
+});
 $('btn-spawn-boss').addEventListener('click', () => {
   if (!S.running) return;
   const spec = BOSS_CATALOG[Math.floor(Math.random() * BOSS_CATALOG.length)];
-  const a = Math.random() * Math.PI * 2, d = 90 + Math.random() * 140;
+  const a = Math.random() * Math.PI * 2, d = 80 + Math.random() * 120;
   spawnBossAt(spec, Math.max(-720, Math.min(720, S.camTx + Math.cos(a) * d)), Math.max(-720, Math.min(720, S.camTz + Math.sin(a) * d)));
-  sfx.roar(); feed(`☠ 在附近空投【${spec.name}】！`, 'danger');
+  sfx.roar(); feed(`☠ 空投【${spec.name}】！`, 'danger');
 });
-$('btn-follow').addEventListener('click', () => {
+$('btn-cam-mode').addEventListener('click', () => {
   if (S.units.length === 0) return;
-  S.followIdx = S.followIdx >= S.units.length - 1 ? -1 : S.followIdx + 1;
-  $('btn-follow').textContent = S.followIdx < 0 ? '🎥 自由视角' : `🎥 跟随 #${S.followIdx + 1} (${S.units[S.followIdx].type})`;
+  if (S.camMode === 'free') selectMainChaseUnit(S.followIdx);
+  else if (S.followIdx < S.units.length - 1) selectMainChaseUnit(S.followIdx + 1);
+  else setFreeGodView();
+});
+$('btn-autopop').addEventListener('click', () => {
+  S.autoPop = !S.autoPop;
+  $('btn-autopop').textContent = S.autoPop ? '🔔 自动弹窗: 开' : '🔔 自动弹窗: 关';
 });
 $('btn-speed').addEventListener('click', () => {
   S.simSpeed = S.simSpeed === 1 ? 2 : 1;
@@ -1215,12 +1512,33 @@ $('btn-speed').addEventListener('click', () => {
 $('btn-reseed').addEventListener('click', () => {
   generateRandomWorld(Math.floor(Math.random() * 999999));
   S.running = false; S.paused = false; S.finished = false;
+  $('pip-frame').classList.add('hidden');
   $('start-overlay').classList.remove('hidden');
 });
 $('btn-play-again').addEventListener('click', () => {
   generateRandomWorld(Math.floor(Math.random() * 999999));
   $('result-overlay').classList.add('hidden');
   $('start-overlay').classList.remove('hidden');
+});
+
+// PiP Second-Person Director Controls!
+$('pip-prev').addEventListener('click', () => selectPipUnit(S.pipIdx - 1));
+$('pip-next').addEventListener('click', () => selectPipUnit(S.pipIdx + 1));
+$('pip-swap').addEventListener('click', () => {
+  if (S.units.length === 0) return;
+  const oldMain = S.followIdx;
+  selectMainChaseUnit(S.pipIdx);
+  if (S.units.length > 1) selectPipUnit(oldMain);
+});
+$('pip-toggle').addEventListener('click', () => {
+  S.pipOpen = false;
+  $('pip-frame').classList.add('hidden');
+  $('pip-restore').classList.remove('hidden');
+});
+$('pip-restore').addEventListener('click', () => {
+  S.pipOpen = true;
+  $('pip-frame').classList.remove('hidden');
+  $('pip-restore').classList.add('hidden');
 });
 
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1231,12 +1549,12 @@ canvas.addEventListener('pointerdown', (e) => {
 window.addEventListener('pointermove', (e) => {
   if (S.rightDrag) {
     S.camYaw -= (e.clientX - S.lastM.x) * 0.005;
-    S.camPitch = Math.max(0.20, Math.min(1.42, S.camPitch + (e.clientY - S.lastM.y) * 0.004));
+    S.camPitch = Math.max(0.16, Math.min(1.42, S.camPitch + (e.clientY - S.lastM.y) * 0.004));
     S.lastM = { x: e.clientX, y: e.clientY };
   }
 });
 window.addEventListener('pointerup', () => { S.rightDrag = false; });
-canvas.addEventListener('wheel', (e) => { S.camDist = Math.max(25, Math.min(560, S.camDist + e.deltaY * 0.22)); }, { passive: true });
+canvas.addEventListener('wheel', (e) => { S.camDist = Math.max(18, Math.min(560, S.camDist + e.deltaY * 0.22)); }, { passive: true });
 window.addEventListener('keydown', (e) => {
   S.keys.add(e.code);
   if (S.paused && currentDraftOptions.length > 0) {
@@ -1246,6 +1564,9 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.code === 'Space') { e.preventDefault(); triggerPaidDraft(); }
+  else if (e.code === 'KeyE') { if (S.pendingDrafts > 0) openPendingDraft(); }
+  else if (e.code === 'Tab') { e.preventDefault(); if (S.units.length) selectMainChaseUnit(S.followIdx + 1); }
+  else if (e.code === 'KeyQ') { if (S.units.length) selectPipUnit(S.pipIdx + 1); }
 });
 window.addEventListener('keyup', (e) => S.keys.delete(e.code));
 window.addEventListener('resize', () => {
@@ -1255,14 +1576,13 @@ window.addEventListener('resize', () => {
   composer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// ==================== 11. NATURE / FIRE / ARMY SIMULATION TICK ====================
+// ==================== 12. FRUSTUM-CULLED NATURE + LIVE ZOMBIE GPU STREAMING + SIMULATION TICK ====================
 function syncNatureInstanced(useFrustum = true) {
   let pc = 0, oc = 0;
   const grassMaxSq = Math.pow(Math.max(320, S.camDist * 2.1), 2);
   for (const tr of S.trees) {
     if (useFrustum) {
-      tmpSphere.center.set(tr.x, tr.y + 6, tr.z);
-      tmpSphere.radius = 12;
+      tmpSphere.center.set(tr.x, tr.y + 6, tr.z); tmpSphere.radius = 12;
       if (!camFrustum.intersectsSphere(tmpSphere)) continue;
     }
     const im = tr.type === 'pine' ? pineInst : oakInst;
@@ -1285,32 +1605,59 @@ function syncNatureInstanced(useFrustum = true) {
     if (useFrustum) {
       const dx = g.x - S.camTx, dz = g.z - S.camTz;
       if (dx * dx + dz * dz > grassMaxSq) continue;
-      tmpSphere.center.set(g.x, g.y + 1, g.z);
-      tmpSphere.radius = 5;
+      tmpSphere.center.set(g.x, g.y + 1, g.z); tmpSphere.radius = 5;
       if (!camFrustum.intersectsSphere(tmpSphere)) continue;
     }
-    dummy.position.set(g.x, g.y, g.z);
-    dummy.rotation.set(0, g.rotY, 0);
-    dummy.scale.setScalar(g.s);
-    dummy.updateMatrix();
+    dummy.position.set(g.x, g.y, g.z); dummy.rotation.set(0, g.rotY, 0); dummy.scale.setScalar(g.s); dummy.updateMatrix();
     grassInst.setMatrixAt(gc++, dummy.matrix);
   }
   grassInst.count = gc; grassInst.instanceMatrix.needsUpdate = true;
 }
 
-let lastT = performance.now(), fpsFrames = 0, fpsAcc = 0, fps = 60, lbTimer = 0, natureDirty = false;
+function uploadVisibleZombiesForFrustum(frustum) {
+  const counts = new Int32Array(ZOMBIE_TYPES.length);
+  let totalVis = 0;
+  for (let i = 0; i < zCount; i++) {
+    if (zDead[i]) continue;
+    const ti = zType[i];
+    const key = ZOMBIE_TYPES[ti];
+    if (counts[ti] >= Z_VIS_CAP[key]) continue;
+    tmpSphere.center.set(zX[i], zY[i] + 1.0, zZ[i]);
+    tmpSphere.radius = 4.2;
+    if (!frustum.intersectsSphere(tmpSphere)) continue;
+    dummy.position.set(zX[i], zY[i], zZ[i]);
+    dummy.rotation.set(0, zRotY[i], 0);
+    dummy.scale.setScalar(1);
+    dummy.updateMatrix();
+    zInst[key].setMatrixAt(counts[ti]++, dummy.matrix);
+    totalVis++;
+  }
+  for (let ti = 0; ti < ZOMBIE_TYPES.length; ti++) {
+    const key = ZOMBIE_TYPES[ti];
+    zInst[key].count = counts[ti];
+    zInst[key].instanceMatrix.needsUpdate = true;
+  }
+  return totalVis;
+}
+
+function lerpAngle(a, b, t) {
+  let diff = ((b - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+  return a + diff * t;
+}
+
+let lastT = performance.now(), fpsFrames = 0, fpsAcc = 0, fps = 60, lbTimer = 0, natureDirty = false, frameIdx = 0;
 const shellMat = new THREE.MeshBasicMaterial({ color: 0xffe090 });
 const missileMat = new THREE.MeshStandardMaterial({ color: 0x454b52, metalness: 0.7, roughness: 0.35 });
-const flameJetMat = new THREE.MeshBasicMaterial({ color: 0xff6a14 });
 
 function tick(now) {
   requestAnimationFrame(tick);
+  frameIdx++;
   const rawDt = Math.min(0.05, (now - lastT) * 0.001);
   lastT = now;
   fpsFrames++; fpsAcc += rawDt;
   if (fpsAcc >= 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsFrames = 0; fpsAcc = 0; }
 
-  // Camera movement (WASD breaks follow mode smoothly!)
+  // 1. Main Camera Control (God View vs Second-Person Over-the-Shoulder Chase View!)
   const pan = (120 + S.camDist * 0.65) * rawDt;
   const fx = -Math.sin(S.camYaw), fz = -Math.cos(S.camYaw);
   const rx = Math.cos(S.camYaw), rz = -Math.sin(S.camYaw);
@@ -1319,107 +1666,127 @@ function tick(now) {
   if (S.keys.has('KeyS') || S.keys.has('ArrowDown')) { S.camTx -= fx * pan; S.camTz -= fz * pan; manualMove = true; }
   if (S.keys.has('KeyA') || S.keys.has('ArrowLeft')) { S.camTx -= rx * pan; S.camTz -= rz * pan; manualMove = true; }
   if (S.keys.has('KeyD') || S.keys.has('ArrowRight')) { S.camTx += rx * pan; S.camTz += rz * pan; manualMove = true; }
-  if (manualMove && S.followIdx >= 0) { S.followIdx = -1; $('btn-follow').textContent = '🎥 自由视角'; }
+  if (manualMove && S.camMode === 'chase') setFreeGodView();
 
-  if (S.followIdx >= 0 && S.units[S.followIdx]) {
+  let lookY = getTerrainH(S.camTx, S.camTz);
+  if (S.camMode === 'chase' && S.units[S.followIdx]) {
     const u = S.units[S.followIdx];
-    S.camTx += (u.x - S.camTx) * Math.min(1, rawDt * 4.5);
-    S.camTz += (u.z - S.camTz) * Math.min(1, rawDt * 4.5);
+    const m = UNIT_META[u.type];
+    S.camTx += (u.x - S.camTx) * Math.min(1, rawDt * 6.0);
+    S.camTz += (u.z - S.camTz) * Math.min(1, rawDt * 6.0);
+    lookY = u.y + (u.type === 'kaiju' ? 12 : u.type === 'cultivator' ? 2.5 : 3.0);
+    // Smoothly swing behind the unit's heading when user isn't manually orbiting!
+    if (!S.rightDrag) {
+      S.camYaw = lerpAngle(S.camYaw, u.rotY, Math.min(1, rawDt * 2.4));
+    }
   }
   S.camTx = Math.max(-740, Math.min(740, S.camTx));
   S.camTz = Math.max(-740, Math.min(740, S.camTz));
 
   const sh = S.camShake > 0.005 ? S.camShake * 2.0 : 0;
   S.camShake = Math.max(0, S.camShake - rawDt * 2.8);
-  const camBaseY = getTerrainH(S.camTx, S.camTz);
   camera.position.set(
     S.camTx + Math.sin(S.camYaw) * Math.cos(S.camPitch) * S.camDist + (Math.random() - 0.5) * sh,
-    camBaseY + Math.sin(S.camPitch) * S.camDist + (Math.random() - 0.5) * sh,
+    lookY + Math.sin(S.camPitch) * S.camDist + (Math.random() - 0.5) * sh,
     S.camTz + Math.cos(S.camYaw) * Math.cos(S.camPitch) * S.camDist + (Math.random() - 0.5) * sh
   );
-  camera.lookAt(S.camTx, camBaseY, S.camTz);
-  updateCameraFrustum();
-  sun.position.set(S.camTx - 160, camBaseY + 220, S.camTz + 120);
-  sun.target.position.set(S.camTx, camBaseY, S.camTz);
+  camera.lookAt(S.camTx, lookY, S.camTz);
+  updateFrustumFor(camera, camFrustum);
+  sun.position.set(S.camTx - 160, lookY + 220, S.camTz + 120);
+  sun.target.position.set(S.camTx, lookY, S.camTz);
 
-  // Dynamic Frustum-Culled Streaming: stream ONLY corpses, trees & grass inside camera viewport!
+  // Dynamic Frustum-Culled Streaming for 300k Corpses + Trees + Grass!
   const camMoved =
-    Math.abs(S.camTx - lastStreamCam.x) > 3.0 ||
-    Math.abs(S.camTz - lastStreamCam.z) > 3.0 ||
-    Math.abs(S.camYaw - lastStreamCam.yaw) > 0.035 ||
-    Math.abs(S.camPitch - lastStreamCam.pitch) > 0.035 ||
+    Math.abs(S.camTx - lastStreamCam.x) > 3.0 || Math.abs(S.camTz - lastStreamCam.z) > 3.0 ||
+    Math.abs(S.camYaw - lastStreamCam.yaw) > 0.035 || Math.abs(S.camPitch - lastStreamCam.pitch) > 0.035 ||
     Math.abs(S.camDist - lastStreamCam.dist) > 6.0;
   streamTimer -= rawDt;
   if (camMoved) {
     lastStreamCam = { x: S.camTx, z: S.camTz, yaw: S.camYaw, pitch: S.camPitch, dist: S.camDist };
-    streamCorpsesInView();
+    streamCorpsesInView(camFrustum, S.camTx, S.camTz, S.camDist);
     syncNatureInstanced(true);
     natureDirty = false;
     streamTimer = 0.05;
   } else if (streamDirty && streamTimer <= 0) {
-    streamCorpsesInView();
+    streamCorpsesInView(camFrustum, S.camTx, S.camTz, S.camDist);
     streamTimer = 0.065;
   }
 
+  // 2. Simulation Step
   if (S.running && !S.paused && !S.finished) {
     const dt = rawDt * S.simSpeed;
     S.elapsed += dt;
+    assets.zombieAnimUniforms.uTime.value = S.elapsed;
     S.timeLeft -= dt;
-    if (S.timeLeft <= 0) { S.timeLeft = 0; finishMatch(); composer.render(); return; }
+    if (S.timeLeft <= 0) { S.timeLeft = 0; finishMatch(); return; }
 
     if (S.comboT > 0) { S.comboT -= dt; if (S.comboT <= 0) { S.combo = 0; $('combo-box').classList.add('hidden'); } }
     if (S.nukeFlash > 0) { S.nukeFlash = Math.max(0, S.nukeFlash - rawDt * 1.4); $('nuke-flash').style.opacity = S.nukeFlash; }
     if (S.bloodVig > 0) { S.bloodVig = Math.max(0, S.bloodVig - rawDt * 0.75); $('blood-vignette').style.opacity = S.bloodVig; }
     if (S.flashLife > 0) { S.flashLife -= rawDt; if (S.flashLife <= 0) flashLight.intensity = 0; }
 
-    rebuildGrid();
+    rebuildZombieHeatmap();
 
-    // Replenish outer sectors so 1,600m world ALWAYS stays packed with 3,000-4,200+ zombies!
-    if (S.zombies.length < 3000) populateHorde(700, false);
+    // Keep 1,600m world ALWAYS packed with 18,500–24,000 living zombies!
+    if (zCount < 18500) populateHorde(4000, false);
 
-    // Autonomous Orbital Nuclear Satellites
+    // Autonomous Orbital Nuclear Satellites + Ion Beam + Meteor Shower
     if (S.upg.nukeSats > 0) {
       S.upg.nukeTimer -= dt;
       if (S.upg.nukeTimer <= 0) {
-        S.upg.nukeTimer = Math.max(3.5, (14.0 / S.upg.nukeSats) * S.upg.nukeCdMul);
+        S.upg.nukeTimer = Math.max(3.0, (12.0 / S.upg.nukeSats) * S.upg.nukeCdMul);
         launchAutoNuke();
+      }
+    }
+    if (S.upg.ionLvl > 0) {
+      S.upg.ionTimer -= dt;
+      if (S.upg.ionTimer <= 0) {
+        S.upg.ionTimer = Math.max(1.8, 5.0 / Math.sqrt(S.upg.ionLvl));
+        const t = findBestHordeCell(0, 0, 'jet', false);
+        spawnBeamColumn(t.x, t.z, 12 + S.upg.ionLvl * 2, 0x38e8ff, 0.75);
+        sfx.tesla();
+        aoeDestruction(t.x, t.z, 34 + S.upg.ionLvl * 5, 1600 * S.upg.ionLvl, 38, 0x38e8ff, true, 3.2, true);
+      }
+    }
+    if (S.upg.meteorLvl > 0) {
+      S.upg.meteorTimer -= dt;
+      if (S.upg.meteorTimer <= 0) {
+        S.upg.meteorTimer = Math.max(2.0, 5.5 / Math.sqrt(S.upg.meteorLvl));
+        const strikes = 3 + S.upg.meteorLvl;
+        for (let m = 0; m < strikes; m++) {
+          const t = findBestHordeCell((Math.random() - 0.5) * 900, (Math.random() - 0.5) * 900, 'jet', true);
+          spawnRing(t.x, t.z, 36, 0xff7820);
+          aoeDestruction(t.x, t.z, 32, 1200, 38, 0xff5a12, true, 3.8, true);
+        }
+        sfx.boom(1.8);
       }
     }
 
     // ==================== SPREADING GRASS WILDFIRE PHYSICS ====================
     let fireVis = 0;
     for (let i = activeFireCells.length - 1; i >= 0; i--) {
-      const fc = activeFireCells[i];
-      const idx = fc.idx;
+      const fc = activeFireCells[i], idx = fc.idx;
       fireFuel[idx] -= dt * 0.65;
       fc.spreadT -= dt * S.upg.fireSpread;
       const wx = (fc.cx + 0.5) * FIRE_CELL - WORLD_HALF;
       const wz = (fc.cz + 0.5) * FIRE_CELL - WORLD_HALF;
       const wy = getTerrainH(wx, wz);
 
-      // Spread wildfire downwind & radially to flammable grass!
       if (fc.spreadT <= 0) {
-        fc.spreadT = 0.65 + Math.random() * 0.55;
+        fc.spreadT = 0.62 + Math.random() * 0.50;
         paintSurface(wx, wz, 14, 'char', 0);
-        // Burn 3D grass tufts inside this cell
         for (const g of S.grassTufts) if (g.alive && g.cell === idx) { g.alive = false; natureDirty = true; }
-        // Ignite forest trees inside burning cell!
-        for (const tr of S.trees) {
-          if (tr.state === 'stand' && !tr.burning && Math.hypot(tr.x - wx, tr.z - wz) < 15) { tr.burning = true; tr.burnT = 5.0; }
-        }
-        // Roast zombies caught in wildfire!
+        for (const tr of S.trees) if (tr.state === 'stand' && !tr.burning && Math.hypot(tr.x - wx, tr.z - wz) < 15) { tr.burning = true; tr.burnT = 5.0; }
         let fk = 0;
-        queryGrid(wx, wz, 14, (zb) => {
-          if (!zb.dead && zb.type !== 'flyer' && Math.hypot(zb.x - wx, zb.z - wz) < 14) {
-            zb.hp -= 55 * S.upg.fireDmg;
-            if (zb.hp <= 0) { killZombie(zb, 14, 2, true); fk++; }
+        queryZombies(wx, wz, 16, (zi) => {
+          if (Z_SPEC_LIST[zType[zi]].key !== 'flyer' && Math.hypot(zX[zi] - wx, zZ[zi] - wz) < 16) {
+            zHp[zi] -= 60 * S.upg.fireDmg;
+            if (zHp[zi] <= 0) { killZombieIdx(zi, 14, 1, true); fk++; }
           }
         });
         addKills(fk);
+        if (Math.random() < 0.30) spawnSmoke(wx, wy + 5, wz, 11, false, 2.2);
 
-        if (Math.random() < 0.35) spawnSmoke(wx, wy + 5, wz, 11, false, 2.2);
-
-        // Spread to 1-2 neighbor cells biased by wind!
         for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
           const bias = (dx * windX + dz * windZ) > 0 ? 0.55 : 0.24;
           if (Math.random() < bias) {
@@ -1434,8 +1801,6 @@ function tick(now) {
           }
         }
       }
-
-      // Render animated 3D flame plumes for burning cells
       if (fireVis < FIRE_VIS_CAP - 1) {
         const flick = 0.75 + Math.sin(S.elapsed * 14 + idx) * 0.35;
         dummy.position.set(wx + Math.sin(idx) * 4, wy, wz + Math.cos(idx) * 4);
@@ -1444,16 +1809,12 @@ function tick(now) {
         dummy.updateMatrix();
         fireConeInst.setMatrixAt(fireVis++, dummy.matrix);
       }
-
-      if (fireFuel[idx] <= 0) {
-        fireState[idx] = 2;
-        activeFireCells.splice(i, 1);
-      }
+      if (fireFuel[idx] <= 0) { fireState[idx] = 2; activeFireCells.splice(i, 1); }
     }
     fireConeInst.count = fireVis;
     fireConeInst.instanceMatrix.needsUpdate = true;
 
-    // ==================== COLLAPSING BUILDINGS & FALLING TREES PHYSICS ====================
+    // Collapsing Buildings & Falling Trees
     for (const b of S.buildings) {
       if (!b.collapsing || b.dead) continue;
       b.collapseT += dt;
@@ -1464,7 +1825,6 @@ function tick(now) {
       b.mesh.rotation.z = p * b.tiltZ * 0.45;
       if (p >= 1) { b.dead = true; worldGroup.remove(b.mesh); }
     }
-
     for (const tr of S.trees) {
       if (tr.burning && tr.state === 'stand') {
         tr.burnT -= dt;
@@ -1480,124 +1840,225 @@ function tick(now) {
         natureDirty = true;
       }
     }
-    if (natureDirty) { syncNatureInstanced(); natureDirty = false; }
+    if (natureDirty) { syncNatureInstanced(true); natureDirty = false; }
 
-    // ==================== 100% AUTONOMOUS INVASION ARMY AI ====================
+    // ==================== SMART SECTOR-SWEEP HEATMAP AUTONOMOUS ARMY AI (8 CLASSES!) ====================
+    claimedHeatCells.clear();
     for (const u of S.units) {
-      u.retargetT -= dt; u.fireCd -= dt * S.upg.fireRate; u.treadT -= dt;
-      if (u.retargetT <= 0 || Math.hypot(u.tx - u.x, u.tz - u.z) < 22) {
-        const t = findDensestTarget(u.x, u.z, u.type === 'jet' ? 1600 : 750);
-        u.tx = t.x; u.tz = t.z;
-        u.retargetT = u.type === 'jet' ? 3.5 : 2.6;
+      if (u.targetCell >= 0) claimedHeatCells.add(u.targetCell);
+    }
+
+    for (const u of S.units) {
+      const meta = UNIT_META[u.type];
+      u.retargetT -= dt; u.fireCd -= dt * S.upg.fireRate; u.mgCd -= dt * S.upg.fireRate; u.treadT -= dt;
+
+      // Check if current target cell is empty -> immediately sweep to next densest nearby horde!
+      const cellEmpty = u.targetCell >= 0 && cellDensity[u.targetCell] < 4;
+      if (u.retargetT <= 0 || cellEmpty || Math.hypot(u.tx - u.x, u.tz - u.z) < 18) {
+        const preferLocal = u.type !== 'jet';
+        const t = findBestHordeCell(u.x, u.z, u.type, preferLocal);
+        u.tx = t.x; u.tz = t.z; u.targetCell = t.cell;
+        u.retargetT = u.type === 'jet' ? 2.4 : 1.8;
       }
 
       const dx = u.tx - u.x, dz = u.tz - u.z, dist = Math.max(0.1, Math.hypot(dx, dz));
-      const spdMap = { tank: 24, flamer: 30, jet: 125, cultivator: 58, kaiju: 22 };
-      const spd = spdMap[u.type] * S.upg.unitSpd;
+      const spd = meta.spd * S.upg.unitSpd;
       u.x = Math.max(-WORLD_HALF + 25, Math.min(WORLD_HALF - 25, u.x + (dx / dist) * spd * dt));
       u.z = Math.max(-WORLD_HALF + 25, Math.min(WORLD_HALF - 25, u.z + (dz / dist) * spd * dt));
       u.rotY = Math.atan2(-dx, -dz);
 
       if (u.type === 'jet') {
-        u.y = getTerrainH(u.x, u.z) + 56;
+        u.y = getTerrainH(u.x, u.z) + 54;
         u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
-        if (dist < 110 && u.fireCd <= 0) {
-          u.fireCd = 2.4; sfx.jet();
+        if (dist < 145 && u.fireCd <= 0) {
+          u.fireCd = 1.65; sfx.jet();
           for (let k = 0; k < S.upg.jetBombs; k++) {
             const mm = new THREE.Mesh(boxGeo, missileMat); mm.scale.set(0.7, 0.7, 2.5);
-            mm.position.set(u.x + (Math.random() - 0.5) * 10, u.y - 3, u.z + (Math.random() - 0.5) * 10);
+            mm.position.set(u.x + (Math.random() - 0.5) * 12, u.y - 3, u.z + (Math.random() - 0.5) * 12);
             fxGroup.add(mm);
-            const tx = u.tx + (Math.random() - 0.5) * 58, tz = u.tz + (Math.random() - 0.5) * 58;
+            const tx = u.tx + (Math.random() - 0.5) * 56, tz = u.tz + (Math.random() - 0.5) * 56;
             const ddx = tx - mm.position.x, ddy = getTerrainH(tx, tz) - mm.position.y, ddz = tz - mm.position.z;
             const len = Math.max(1, Math.hypot(ddx, ddy, ddz));
-            S.missiles.push({ mesh: mm, vx: (ddx / len) * 115, vy: (ddy / len) * 115, vz: (ddz / len) * 115 });
+            S.missiles.push({ mesh: mm, vx: (ddx / len) * 125, vy: (ddy / len) * 125, vz: (ddz / len) * 125, owner: u });
+          }
+        }
+      } else if (u.type === 'apache') {
+        // Low-altitude hovering gunship: circles densest swarm firing 30mm chain gun + Hydra rocket salvos!
+        u.step += dt * 16;
+        u.y = getTerrainH(u.x, u.z) + 24 + Math.sin(u.step * 0.2) * 1.4;
+        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0.14, u.rotY, 0);
+        if (u.mgCd <= 0) {
+          u.mgCd = 0.14;
+          const nzi = findNearestZombieInRange(u.x, u.z, 115);
+          if (nzi >= 0) {
+            spawnLightningArc(u.x, u.y - 1.5, u.z, zX[nzi], zY[nzi] + 1, zZ[nzi], 0xffcc55);
+            aoeDestruction(zX[nzi], zZ[nzi], 8, 165 * S.upg.mgPow, 20, 0xff922e, false, 0, true, u);
+          }
+        }
+        if (dist < 135 && u.fireCd <= 0) {
+          u.fireCd = 1.35; sfx.boom(0.95);
+          for (let k = 0; k < S.upg.heliRockets; k++) {
+            const mm = new THREE.Mesh(boxGeo, shellMat); mm.scale.set(0.45, 0.45, 2.0);
+            mm.position.set(u.x + (Math.random() - 0.5) * 6, u.y - 2, u.z + (Math.random() - 0.5) * 6);
+            fxGroup.add(mm);
+            const tx = u.tx + (Math.random() - 0.5) * 44, tz = u.tz + (Math.random() - 0.5) * 44;
+            const ddx = tx - mm.position.x, ddy = getTerrainH(tx, tz) - mm.position.y, ddz = tz - mm.position.z;
+            const len = Math.max(1, Math.hypot(ddx, ddy, ddz));
+            S.missiles.push({ mesh: mm, vx: (ddx / len) * 120, vy: (ddy / len) * 120, vz: (ddz / len) * 120, owner: u });
+          }
+        }
+      } else if (u.type === 'tesla') {
+        // High-voltage Tesla Coil Tank: bouncing 10-26 chain lightning arcs mowing down clusters!
+        u.y = getTerrainH(u.x, u.z);
+        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
+        let cr = 0;
+        queryZombies(u.x, u.z, 6, (zi) => { if (Math.hypot(zX[zi] - u.x, zZ[zi] - u.z) < 5.2) { killZombieIdx(zi, 20, 2, true, u); cr++; } });
+        addKills(cr, u);
+        if (u.fireCd <= 0) {
+          const firstZi = findNearestZombieInRange(u.x, u.z, 110);
+          if (firstZi >= 0) {
+            u.fireCd = 0.52; sfx.tesla();
+            let curX = u.x, curY = u.y + 5.2, curZ = u.z;
+            let curZi = firstZi;
+            const hitSet = new Set();
+            let tk = 0;
+            for (let b = 0; b < S.upg.teslaChain && curZi >= 0; b++) {
+              hitSet.add(curZi);
+              const nx = zX[curZi], ny = zY[curZi] + 1.2, nz = zZ[curZi];
+              spawnLightningArc(curX, curY, curZ, nx, ny, nz, 0x52ecff);
+              zHp[curZi] -= 320 * S.upg.teslaDmg * S.upg.dmgMul;
+              if (zHp[curZi] <= 0) { killZombieIdx(curZi, 24, 2, true, u); tk++; }
+              if (S.upg.teslaBlast > 0 && Math.random() < 0.5) aoeDestruction(nx, nz, 12, 220, 22, 0x42e4ff, true, 0, true, u);
+              curX = nx; curY = ny; curZ = nz;
+              // Find next unhit zombie within bounce radius!
+              let nextZi = -1, bestD2 = (28 + S.upg.teslaChain) ** 2;
+              queryZombies(curX, curZ, 36, (cand) => {
+                if (hitSet.has(cand)) return;
+                const d2 = (zX[cand] - curX) ** 2 + (zZ[cand] - curZ) ** 2;
+                if (d2 < bestD2) { bestD2 = d2; nextZi = cand; }
+              });
+              curZi = nextZi;
+            }
+            addKills(tk, u);
           }
         }
       } else if (u.type === 'cultivator') {
         u.step += dt * 4;
         u.y = getTerrainH(u.x, u.z) + 15 + Math.sin(u.step) * 2.2;
         u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
-        if (dist < 95 && u.fireCd <= 0) {
-          u.fireCd = 1.45; sfx.swords();
-          const blades = [];
-          const cnt = Math.min(48, Math.floor(22 * S.upg.swordPow));
-          const sMat = new THREE.MeshStandardMaterial({ color: 0x62f5c8, emissive: 0x24a880, emissiveIntensity: 0.75 });
-          for (let k = 0; k < cnt; k++) {
-            const bx = u.tx + (Math.random() - 0.5) * 44, bz = u.tz + (Math.random() - 0.5) * 44;
-            const sm = new THREE.Mesh(swordGeo, sMat);
-            sm.position.set(bx, u.y + 26 + Math.random() * 28, bz); fxGroup.add(sm);
-            blades.push({ mesh: sm, x: bx, y: sm.position.y, z: bz, hit: false });
+        if (u.fireCd <= 0) {
+          const nzi = findNearestZombieInRange(u.x, u.z, 115);
+          const aimX = nzi >= 0 ? zX[nzi] : u.tx, aimZ = nzi >= 0 ? zZ[nzi] : u.tz;
+          if (nzi >= 0 || dist < 110) {
+            u.fireCd = 1.05; sfx.swords();
+            const blades = [];
+            const cnt = Math.min(60, Math.floor(26 * S.upg.swordPow));
+            const sMat = new THREE.MeshStandardMaterial({ color: 0x62f5c8, emissive: 0x24a880, emissiveIntensity: 0.75 });
+            for (let k = 0; k < cnt; k++) {
+              const bx = aimX + (Math.random() - 0.5) * 46, bz = aimZ + (Math.random() - 0.5) * 46;
+              const sm = new THREE.Mesh(swordGeo, sMat);
+              sm.position.set(bx, u.y + 24 + Math.random() * 26, bz); fxGroup.add(sm);
+              blades.push({ mesh: sm, x: bx, y: sm.position.y, z: bz, hit: false });
+            }
+            S.rains.push({ blades, life: 1.15, owner: u });
+            aoeDestruction(aimX, aimZ, 26, 620 * S.upg.swordPow, 28, 0x38e8b0, true, 1.4, true, u);
+            if (S.upg.thunderLvl > 0) {
+              for (let l = 0; l < 3 + S.upg.thunderLvl * 2; l++) {
+                const lx = aimX + (Math.random() - 0.5) * 55, lz = aimZ + (Math.random() - 0.5) * 55;
+                spawnLightningArc(lx, getTerrainH(lx, lz) + 120, lz, lx, getTerrainH(lx, lz), lz, 0xc084fc);
+                aoeDestruction(lx, lz, 18, 480, 28, 0xa855f7, true, 1.8, true, u);
+              }
+            }
           }
-          S.rains.push({ blades, life: 1.25 });
-          aoeDestruction(u.tx, u.tz, 24, 580 * S.upg.swordPow, 28, 0x38e8b0, true, 1.4, true);
         }
       } else if (u.type === 'flamer') {
         u.y = getTerrainH(u.x, u.z);
         u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
-        // Continuously ignite prairies & crush zombies!
-        if (u.treadT <= 0) { u.treadT = 0.25; igniteGrass(u.x, u.z, 22); }
+        if (u.treadT <= 0) { u.treadT = 0.22; igniteGrass(u.x, u.z, 24); }
         let cr = 0;
-        queryGrid(u.x, u.z, 7, (zb) => { if (!zb.dead && Math.hypot(zb.x - u.x, zb.z - u.z) < 6) { killZombie(zb, 20, 2, true); cr++; } });
-        addKills(cr);
+        queryZombies(u.x, u.z, 7, (zi) => { if (Math.hypot(zX[zi] - u.x, zZ[zi] - u.z) < 6.5) { killZombieIdx(zi, 22, 2, true, u); cr++; } });
+        addKills(cr, u);
         if (u.fireCd <= 0) {
-          u.fireCd = 0.22;
-          const fx2 = u.x + (dx / dist) * 16, fz2 = u.z + (dz / dist) * 16;
-          igniteGrass(fx2, fz2, 26);
-          spawnFireball(fx2, getTerrainH(fx2, fz2) + 2, fz2, 5.2, 0xff5a12);
-          aoeDestruction(fx2, fz2, 16, 180 * S.upg.fireDmg, 20, 0xff5a12, true, 0, true);
+          u.fireCd = 0.16;
+          const nzi = findNearestZombieInRange(u.x, u.z, 48);
+          const ax = nzi >= 0 ? zX[nzi] : (u.x + (dx / dist) * 20);
+          const az = nzi >= 0 ? zZ[nzi] : (u.z + (dz / dist) * 20);
+          igniteGrass(ax, az, 28);
+          aoeDestruction(ax, az, 19, 240 * S.upg.fireDmg, 22, 0xff5a12, true, 0, true, u);
         }
       } else if (u.type === 'kaiju') {
         u.step += dt * 4.2;
         u.y = getTerrainH(u.x, u.z) + Math.abs(Math.sin(u.step)) * 1.1;
         u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
         let st = 0;
-        queryGrid(u.x, u.z, 11, (zb) => { if (!zb.dead && Math.hypot(zb.x - u.x, zb.z - u.z) < 9.5) { killZombie(zb, 28, 2, true); st++; } });
-        addKills(st);
-        // Crush trees & buildings in path!
-        for (const tr of S.trees) if (tr.state === 'stand' && Math.hypot(tr.x - u.x, tr.z - u.z) < 9) { tr.state = 'fall'; tr.fallDir = u.rotY; S.destroyedTrees++; natureDirty = true; }
-        if (u.fireCd <= 0) { u.fireCd = 2.6; u.breathT = 1.05; sfx.roar(); triggerFlash(u.x, u.y + 14, u.z, 0xff922e, 55, 0.7); }
+        queryZombies(u.x, u.z, 12, (zi) => { if (Math.hypot(zX[zi] - u.x, zZ[zi] - u.z) < 11.0) { killZombieIdx(zi, 30, 2, true, u); st++; } });
+        addKills(st, u);
+        for (const tr of S.trees) if (tr.state === 'stand' && Math.hypot(tr.x - u.x, tr.z - u.z) < 9.5) { tr.state = 'fall'; tr.fallDir = u.rotY; S.destroyedTrees++; natureDirty = true; }
+        if (u.fireCd <= 0) { u.fireCd = 1.9; u.breathT = 1.25; sfx.roar(); triggerFlash(u.x, u.y + 14, u.z, 0xff922e, 55, 0.7); }
         if (u.breathT > 0) {
           u.breathT -= dt;
           const bx = -Math.sin(u.rotY), bz = -Math.cos(u.rotY);
-          for (let s = 1; s <= 5; s++) aoeDestruction(u.x + bx * s * 14, u.z + bz * s * 14, 12, 320 * dt * 10, 28, 0xff7820, true, 0.4, true);
+          const steps = Math.min(9, Math.floor(6 * Math.sqrt(S.upg.kaijuPow)));
+          for (let s = 1; s <= steps; s++) {
+            aoeDestruction(u.x + bx * s * 14, u.z + bz * s * 14, 15, 420 * S.upg.kaijuPow * dt * 10, 28, 0xff7820, true, 0.45, true, u);
+          }
         }
       } else {
-        // M1A2 Main Battle Tank
+        // M1A2 Main Battle Tank: Independent coaxial HMG + multi-barrel 120mm HE-FRAG shells while charging!
         u.y = getTerrainH(u.x, u.z);
         u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
         let cr = 0;
-        queryGrid(u.x, u.z, 6, (zb) => { if (!zb.dead && zb.type !== 'flyer' && Math.hypot(zb.x - u.x, zb.z - u.z) < 5.2) { killZombie(zb, 22, 2, true); cr++; } });
-        if (cr > 0) {
-          addKills(cr);
-          if (u.treadT <= 0) { u.treadT = 0.16; paintSurface(u.x, u.z, 3.2, 'blood', 2); }
+        queryZombies(u.x, u.z, 6.5, (zi) => { if (Z_SPEC_LIST[zType[zi]].key !== 'flyer' && Math.hypot(zX[zi] - u.x, zZ[zi] - u.z) < 5.6) { killZombieIdx(zi, 24, 2, true, u); cr++; } });
+        if (cr > 0) { addKills(cr, u); if (u.treadT <= 0) { u.treadT = 0.16; paintSurface(u.x, u.z, 3.4, 'blood', 2); } }
+        for (const tr of S.trees) if (tr.state === 'stand' && Math.hypot(tr.x - u.x, tr.z - u.z) < 5.8) { tr.state = 'fall'; tr.fallDir = u.rotY; S.destroyedTrees++; natureDirty = true; }
+
+        // Independent Coaxial Heavy Machine Gun sweeps nearest zombies continuously!
+        if (u.mgCd <= 0) {
+          const nzi = findNearestZombieInRange(u.x, u.z, 85);
+          if (nzi >= 0) {
+            u.mgCd = 0.15;
+            spawnLightningArc(u.x, u.y + 3.0, u.z, zX[nzi], zY[nzi] + 1.0, zZ[nzi], 0xffe488);
+            aoeDestruction(zX[nzi], zZ[nzi], 6.5, 135 * S.upg.mgPow, 18, 0xffaa30, false, 0, true, u);
+          }
         }
-        // Knock down trees on contact!
-        for (const tr of S.trees) if (tr.state === 'stand' && Math.hypot(tr.x - u.x, tr.z - u.z) < 5.5) { tr.state = 'fall'; tr.fallDir = u.rotY; S.destroyedTrees++; natureDirty = true; }
+        // Main 120mm HE-FRAG Cannon targets nearest dense zombie or target sector!
         if (u.fireCd <= 0) {
-          u.fireCd = 0.65; sfx.boom(0.85);
-          const shots = Math.min(3, S.upg.tankMulti);
+          const nzi = findNearestZombieInRange(u.x, u.z, 130);
+          const aimDx = nzi >= 0 ? (zX[nzi] - u.x) : dx;
+          const aimDz = nzi >= 0 ? (zZ[nzi] - u.z) : dz;
+          u.fireCd = 0.48; sfx.boom(0.82);
+          const shots = Math.min(4, S.upg.tankMulti);
           for (let s = 0; s < shots; s++) {
-            const spread = (s - (shots - 1) * 0.5) * 0.08;
-            const ang = Math.atan2(dx, dz) + spread;
+            const spread = (s - (shots - 1) * 0.5) * 0.09;
+            const ang = Math.atan2(aimDx, aimDz) + spread;
             const vx = Math.sin(ang), vz = Math.cos(ang);
             const sh = new THREE.Mesh(boxGeo, shellMat); sh.scale.set(0.65, 0.65, 2.2);
             sh.position.set(u.x + vx * 5.5, u.y + 2.3, u.z + vz * 5.5); sh.rotation.y = Math.atan2(-vx, -vz);
             fxGroup.add(sh);
-            S.shells.push({ mesh: sh, vx: vx * 130, vy: 2.0, vz: vz * 130, life: 1.5 });
+            S.shells.push({ mesh: sh, vx: vx * 140, vy: 1.8, vz: vz * 140, life: 1.4, owner: u });
           }
         }
       }
     }
 
-    // Projectiles: Tank Shells, Jet Missiles, Sword Rains, Tactical Nukes
+    // Projectiles: Tank Shells, Jet/Apache Missiles, Sword Rains, Tactical Nukes
     for (let i = S.shells.length - 1; i >= 0; i--) {
       const s = S.shells[i]; s.life -= dt;
       s.mesh.position.x += s.vx * dt; s.mesh.position.y += s.vy * dt; s.mesh.position.z += s.vz * dt; s.vy -= 12 * dt;
       const gh = getTerrainH(s.mesh.position.x, s.mesh.position.z);
       let hit = s.mesh.position.y <= gh + 0.5;
-      if (!hit) queryGrid(s.mesh.position.x, s.mesh.position.z, 4, (zb) => { if (!zb.dead && Math.hypot(zb.x - s.mesh.position.x, zb.z - s.mesh.position.z) < 3.5) hit = true; });
+      if (!hit) {
+        const hitZi = findNearestZombieInRange(s.mesh.position.x, s.mesh.position.z, 4.5);
+        if (hitZi >= 0) hit = true;
+      }
       if (hit || s.life <= 0) {
-        if (hit) aoeDestruction(s.mesh.position.x, s.mesh.position.z, 15, 420, 28, 0xff681a, true, 1.8, true);
+        if (hit) {
+          aoeDestruction(s.mesh.position.x, s.mesh.position.z, 17, 460, 28, 0xff681a, true, 1.8, true, s.owner);
+          for (let c = 0; c < S.upg.clusterLvl * 3; c++) {
+            const ca = Math.random() * 6.28, cr = 10 + Math.random() * 18;
+            aoeDestruction(s.mesh.position.x + Math.cos(ca) * cr, s.mesh.position.z + Math.sin(ca) * cr, 11, 240, 22, 0xff8224, true, 0.6, true, s.owner);
+          }
+        }
         fxGroup.remove(s.mesh); S.shells.splice(i, 1);
       }
     }
@@ -1605,9 +2066,13 @@ function tick(now) {
       const m = S.missiles[i];
       m.mesh.position.x += m.vx * dt; m.mesh.position.y += m.vy * dt; m.mesh.position.z += m.vz * dt;
       if (m.mesh.position.y <= getTerrainH(m.mesh.position.x, m.mesh.position.z) + 0.6) {
-        sfx.boom(1.0); S.camShake = Math.max(S.camShake, 0.45);
-        spawnRing(m.mesh.position.x, m.mesh.position.z, 20, 0xd8b892);
-        aoeDestruction(m.mesh.position.x, m.mesh.position.z, 20, 560, 32, 0xff5a18, true, 2.4, true);
+        sfx.boom(0.95); S.camShake = Math.max(S.camShake, 0.42);
+        spawnRing(m.mesh.position.x, m.mesh.position.z, 22, 0xd8b892);
+        aoeDestruction(m.mesh.position.x, m.mesh.position.z, 22, 620, 32, 0xff5a18, true, 2.4, true, m.owner);
+        for (let c = 0; c < S.upg.clusterLvl * 2; c++) {
+          const ca = Math.random() * 6.28, cr = 12 + Math.random() * 20;
+          aoeDestruction(m.mesh.position.x + Math.cos(ca) * cr, m.mesh.position.z + Math.sin(ca) * cr, 12, 260, 24, 0xff7820, true, 0.8, true, m.owner);
+        }
         fxGroup.remove(m.mesh); S.missiles.splice(i, 1);
       }
     }
@@ -1615,75 +2080,66 @@ function tick(now) {
       const sr = S.rains[i]; sr.life -= dt;
       for (const b of sr.blades) {
         if (!b.hit) {
-          b.y -= 95 * dt; b.mesh.position.y = b.y;
-          if (b.y <= getTerrainH(b.x, b.z) + 0.8) { b.hit = true; aoeDestruction(b.x, b.z, 9, 280 * S.upg.swordPow, 22, 0x38e8b0, true, 0.6, true); }
+          b.y -= 98 * dt; b.mesh.position.y = b.y;
+          if (b.y <= getTerrainH(b.x, b.z) + 0.8) { b.hit = true; aoeDestruction(b.x, b.z, 11, 320 * S.upg.swordPow, 22, 0x38e8b0, true, 0.6, true, sr.owner); }
         }
       }
       if (sr.life <= 0) { for (const b of sr.blades) fxGroup.remove(b.mesh); S.rains.splice(i, 1); }
     }
     for (let i = S.nukes.length - 1; i >= 0; i--) {
-      const nk = S.nukes[i]; nk.y -= 95 * dt; nk.mesh.position.y = nk.y;
+      const nk = S.nukes[i]; nk.y -= 98 * dt; nk.mesh.position.y = nk.y;
       if (nk.y <= getTerrainH(nk.x, nk.z) + 1.5) {
         sfx.nuke(); S.nukeFlash = 0.92; S.camShake = 2.6;
         triggerFlash(nk.x, 45, nk.z, 0xff9a34, 120, 1.5);
         spawnMushroom(nk.x, nk.z);
-        spawnRing(nk.x, nk.z, 105, 0xe8c498);
-        aoeDestruction(nk.x, nk.z, 95, 5800, 62, 0xff6418, true, 7.5, true);
+        spawnRing(nk.x, nk.z, 115, 0xe8c498);
+        aoeDestruction(nk.x, nk.z, 105, 6500, 62, 0xff6418, true, 7.8, true);
         fxGroup.remove(nk.mesh); S.nukes.splice(i, 1);
       }
     }
 
-    // ==================== 3,400+ ZOMBIES FREE-ROAM & AGGRO SWARM AI ====================
-    const typeCounts = {};
-    for (const t of ZOMBIE_TYPES) typeCounts[t] = 0;
-
-    for (let i = S.zombies.length - 1; i >= 0; i--) {
-      const zb = S.zombies[i];
-      if (zb.dead) { S.zombies.splice(i, 1); continue; }
-      if (zb.burning > 0) {
-        zb.burning -= dt; zb.hp -= 45 * S.upg.fireDmg * dt;
-        if (zb.hp <= 0) { killZombie(zb, 14, 2, true); addKills(1); continue; }
-      }
-
-      // Zombies wander in huge hordes across the 1,600m world; if an invasion unit comes within 130m, swarm toward it!
-      let vx = Math.sin(S.elapsed * 0.4 + zb.ph) * zb.spd * 0.35;
-      let vz = Math.cos(S.elapsed * 0.35 + zb.ph) * zb.spd * 0.35;
-      let nearest = null, nd = 135;
-      for (let u = 0; u < S.units.length; u++) {
+    // ==================== 24,000 LIVE ZOMBIES 2-TIER SIMULATION (NEAR=60Hz, FAR=4-SLICE STAGGERED!) ====================
+    const slice = frameIdx & 3;
+    const uLen = S.units.length;
+    for (let i = 0; i < zCount; i++) {
+      if (zDead[i]) continue;
+      const x = zX[i], z = zZ[i];
+      const nearCam = (x - S.camTx) ** 2 + (z - S.camTz) ** 2 < 290 * 290;
+      let nearestU = null, nd2 = 155 * 155;
+      for (let u = 0; u < uLen; u++) {
         const un = S.units[u];
         if (un.type === 'jet') continue;
-        const d = Math.hypot(un.x - zb.x, un.z - zb.z);
-        if (d < nd) { nd = d; nearest = un; }
+        const d2 = (un.x - x) ** 2 + (un.z - z) ** 2;
+        if (d2 < nd2) { nd2 = d2; nearestU = un; }
       }
-      if (nearest) {
-        vx = ((nearest.x - zb.x) / Math.max(1, nd)) * zb.spd;
-        vz = ((nearest.z - zb.z) / Math.max(1, nd)) * zb.spd;
+      const isActive = nearCam || nearestU !== null;
+      if (!isActive && (i & 3) !== slice) continue;
+      const zdt = isActive ? dt : dt * 4.0;
+
+      if (zBurn[i] > 0) {
+        zBurn[i] -= zdt; zHp[i] -= 48 * S.upg.fireDmg * zdt;
+        if (zHp[i] <= 0) { killZombieIdx(i, 14, 1, true); addKills(1); continue; }
       }
 
-      zb.x = Math.max(-WORLD_HALF + 15, Math.min(WORLD_HALF - 15, zb.x + vx * dt));
-      zb.z = Math.max(-WORLD_HALF + 15, Math.min(WORLD_HALF - 15, zb.z + vz * dt));
-      zb.rotY = Math.atan2(-vx, -vz);
-      const th = getTerrainH(zb.x, zb.z);
-      zb.y = zb.type === 'flyer' ? th + 14 + Math.sin(S.elapsed * 6 + zb.ph) * 2.0 : th;
-
-      const idx = typeCounts[zb.type];
-      if (idx < Z_CAP[zb.type]) {
-        tmpSphere.center.set(zb.x, zb.y + 1.0, zb.z);
-        tmpSphere.radius = 4.2;
-        if (camFrustum.intersectsSphere(tmpSphere)) {
-          const bob = zb.type === 'flyer' || zb.type === 'crawler' ? 0 : Math.abs(Math.sin(S.elapsed * 11 + zb.ph)) * 0.22;
-          dummy.position.set(zb.x, zb.y + bob, zb.z);
-          dummy.rotation.set(0, zb.rotY, 0);
-          dummy.scale.setScalar(1);
-          dummy.updateMatrix();
-          zInst[zb.type].setMatrixAt(idx, dummy.matrix);
-          typeCounts[zb.type] = idx + 1;
-        }
+      let vx, vz;
+      if (nearestU) {
+        const inv = zSpd[i] / Math.max(1.0, Math.sqrt(nd2));
+        vx = (nearestU.x - x) * inv;
+        vz = (nearestU.z - z) * inv;
+      } else {
+        vx = Math.sin(S.elapsed * 0.4 + zPh[i]) * zSpd[i] * 0.42;
+        vz = Math.cos(S.elapsed * 0.35 + zPh[i]) * zSpd[i] * 0.42;
       }
+
+      const nx = Math.max(-WORLD_HALF + 15, Math.min(WORLD_HALF - 15, x + vx * zdt));
+      const nz = Math.max(-WORLD_HALF + 15, Math.min(WORLD_HALF - 15, z + vz * zdt));
+      zX[i] = nx; zZ[i] = nz;
+      zRotY[i] = Math.atan2(-vx, -vz);
+      const sp = Z_SPEC_LIST[zType[i]];
+      zY[i] = sp.y > 0 ? getTerrainH(nx, nz) + sp.y + Math.sin(S.elapsed * 6 + zPh[i]) * 2.0 : getTerrainH(nx, nz);
     }
-    for (const t of ZOMBIE_TYPES) { zInst[t].count = typeCounts[t]; zInst[t].instanceMatrix.needsUpdate = true; }
 
-    // Roaming 32m-44m Colossal Titan Bosses
+    // Roaming 32m-44m Colossal Bosses
     for (const b of S.bosses) {
       let target = S.units.find((u) => u.type !== 'jet');
       if (target) {
@@ -1694,7 +2150,7 @@ function tick(now) {
       b.mesh.position.set(b.x, getTerrainH(b.x, b.z) + Math.abs(Math.sin(b.stepT)) * 1.2, b.z);
     }
 
-    // Flying Gibs -> Permanent Stacked Corpse Piles!
+    // Flying Gibs -> 300k Chunked Permanent Corpses!
     const fCounts = {}; for (const g of GIB_TYPES) fCounts[g] = 0;
     for (let i = S.gibs.length - 1; i >= 0; i--) {
       const g = S.gibs[i]; g.life -= dt;
@@ -1704,8 +2160,7 @@ function tick(now) {
         g.y = fl; g.vy *= -0.32; g.vx *= 0.54; g.vz *= 0.54; g.bounces++;
         if (g.bounces === 1) paintSurface(g.x, g.z, 2.2, 'blood', 2);
         if ((g.bounces >= 2 && Math.abs(g.vy) < 1.6) || g.life <= 0) {
-          addPermanentGib(g.type, g.x, g.z, g.rx, g.ry, g.rz, g.s);
-          S.gibs.splice(i, 1); continue;
+          addPermanentGib(g.type, g.x, g.z, g.rx, g.ry, g.rz, g.s); S.gibs.splice(i, 1); continue;
         }
       }
       if (g.life <= 0) { addPermanentGib(g.type, g.x, g.z, g.rx, g.ry, g.rz, g.s); S.gibs.splice(i, 1); continue; }
@@ -1717,7 +2172,7 @@ function tick(now) {
     }
     for (const g of GIB_TYPES) { flyGibInst[g].count = fCounts[g]; flyGibInst[g].instanceMatrix.needsUpdate = true; }
 
-    // Flying Concrete Rubble from Collapsing Skyscrapers
+    // Rubble, Blood Globs, FX Decay
     let rc = 0;
     for (let i = S.rubble.length - 1; i >= 0; i--) {
       const rb = S.rubble[i]; rb.life -= dt;
@@ -1732,15 +2187,11 @@ function tick(now) {
     }
     rubbleInst.count = rc; rubbleInst.instanceMatrix.needsUpdate = true;
 
-    // 2,200 Glossy Blood Globs splashing onto 2048px terrain Sea-of-Blood!
     let globCount = 0;
     for (let i = S.bloodGlobs.length - 1; i >= 0; i--) {
       const b = S.bloodGlobs[i]; b.life -= dt;
       b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt; b.vy -= 36 * dt;
-      if (b.y <= getTerrainH(b.x, b.z) + 0.12) {
-        paintSurface(b.x, b.z, 1.4 + b.s, 'blood', 1); S.bloodLiters += 0.4;
-        S.bloodGlobs.splice(i, 1); continue;
-      }
+      if (b.y <= getTerrainH(b.x, b.z) + 0.12) { paintSurface(b.x, b.z, 1.4 + b.s, 'blood', 1); S.bloodLiters += 0.4; S.bloodGlobs.splice(i, 1); continue; }
       if (b.life <= 0) { S.bloodGlobs.splice(i, 1); continue; }
       if (globCount < BLOOD_GLOB_CAP) {
         dummy.position.set(b.x, b.y, b.z); dummy.rotation.set(0, Math.atan2(b.vx, b.vz), 0); dummy.scale.set(b.s * 0.85, b.s * 0.85, b.s * 2.2); dummy.updateMatrix();
@@ -1774,8 +2225,16 @@ function tick(now) {
       const r = S.rings[i]; r.life -= dt; r.mesh.scale.setScalar(2.0 + (1 - Math.max(0, r.life / r.maxL)) * r.maxR);
       if (r.life <= 0) { fxGroup.remove(r.mesh); S.rings.splice(i, 1); }
     }
+    for (let i = S.bolts.length - 1; i >= 0; i--) {
+      S.bolts[i].life -= dt;
+      if (S.bolts[i].life <= 0) { fxGroup.remove(S.bolts[i].line); S.bolts[i].line.geometry.dispose(); S.bolts.splice(i, 1); }
+    }
+    for (let i = S.beams.length - 1; i >= 0; i--) {
+      const bm = S.beams[i]; bm.life -= dt; bm.mesh.material.opacity = Math.max(0, bm.life / bm.maxL) * 0.72;
+      if (bm.life <= 0) { fxGroup.remove(bm.mesh); S.beams.splice(i, 1); }
+    }
 
-    // Flush 2048px blood/ash terrain texture & 3D crater vertex normals smoothly!
+    // Flush terrain texture & 3D crater normals
     surfFlushTimer -= rawDt;
     if (surfDirty && surfFlushTimer <= 0) { surfTex.needsUpdate = true; surfDirty = false; surfFlushTimer = 0.065; }
     terrainNormTimer -= rawDt;
@@ -1785,7 +2244,7 @@ function tick(now) {
       terrainGeoDirty = false; terrainNormTimer = 0.16;
     }
 
-    // Rival AI Leaderboard simulation & HUD update
+    // Rival Leaderboard & HUD
     for (const r of S.rivals) r.kills += r.rate * dt * (0.75 + Math.random() * 0.55);
     lbTimer -= rawDt;
     if (lbTimer <= 0) {
@@ -1800,28 +2259,64 @@ function tick(now) {
     $('timer-val').textContent = `${mm}:${ss}`;
     $('kills-val').textContent = S.kills.toLocaleString();
     $('funds-val').textContent = '$' + Math.floor(S.funds).toLocaleString();
-    $('swarm-val').textContent = String(S.zombies.length + S.bosses.length);
-    $('dest-val').textContent = `${S.destroyedBlds}楼 · ${S.destroyedTrees}树`;
-    $('gore-val').textContent = `${S.permCorpses.toLocaleString()}存 (${S.renderedCorpses.toLocaleString()}屏显)`;
+    $('swarm-val').textContent = `${(zCount + S.bosses.length).toLocaleString()} (${S.renderedZombies.toLocaleString()}显)`;
+    $('gore-val').textContent = `${S.permCorpses.toLocaleString()}存 (${S.renderedCorpses.toLocaleString()}显)`;
+    $('dest-val').textContent = `${S.destroyedBlds} / ${S.destroyedTrees}`;
     $('perf-val').textContent = String(fps);
     $('lv-label').textContent = `军团等级 LV.${S.level}`;
-    $('xp-text').textContent = `再屠杀 ${Math.max(0, S.xpNext - S.xp)} 只触发【肉鸽三选一进化】`;
+    $('xp-text').textContent = `再屠杀 ${Math.max(0, S.xpNext - S.xp).toLocaleString()} 只获得【肉鸽三选一进化】`;
     $('xp-fill').style.width = Math.min(100, (S.xp / S.xpNext) * 100) + '%';
     $('draft-cost').textContent = '$' + S.draftCost;
     $('btn-draft').disabled = S.funds < S.draftCost;
   }
 
+  // 3. Upload Frustum-Culled Live Zombies & Render Main Viewport
+  S.renderedZombies = uploadVisibleZombiesForFrustum(camFrustum);
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
   composer.render();
+
+  // 4. Render Live Picture-in-Picture (PiP) Second-Person Director Camera in Bottom-Right Window!
+  if (S.running && S.pipOpen && !S.paused && S.units[S.pipIdx]) {
+    const vp = $('pip-viewport');
+    const rect = vp.getBoundingClientRect();
+    if (rect.width > 20 && rect.height > 20) {
+      const pu = S.units[S.pipIdx];
+      const pm = UNIT_META[pu.type];
+      const bx = Math.sin(pu.rotY), bz = Math.cos(pu.rotY); // behind unit (unit faces -Z in local!)
+      const dist = pm.chaseDist * 0.92;
+      const py = pu.y + pm.chaseH;
+      pipCamera.aspect = rect.width / rect.height;
+      pipCamera.updateProjectionMatrix();
+      pipCamera.position.set(pu.x + bx * dist, py, pu.z + bz * dist);
+      pipCamera.lookAt(pu.x - bx * 14, pu.y + (pu.type === 'kaiju' ? 10 : 2.5), pu.z - bz * 14);
+      updateFrustumFor(pipCamera, pipFrustum);
+
+      // Stream zombies around PiP unit so the second camera sees its own live horde battle!
+      uploadVisibleZombiesForFrustum(pipFrustum);
+
+      const bottom = window.innerHeight - rect.bottom;
+      renderer.setScissorTest(true);
+      renderer.setViewport(rect.left, bottom, rect.width, rect.height);
+      renderer.setScissor(rect.left, bottom, rect.width, rect.height);
+      renderer.clear(true, true, false);
+      renderer.render(scene, pipCamera);
+      renderer.setScissorTest(false);
+
+      $('pip-title').textContent = `🎥 第二视角 · ${pm.icon} ${pm.label}#${pu.id}`;
+      $('pip-kills').textContent = `${pu.kills.toLocaleString()} 杀`;
+    }
+  }
 }
 
-// ==================== 12. BOOTSTRAP ====================
+// ==================== 13. BOOTSTRAP ====================
 assets.loadAll((pct) => {
   $('load-fill').style.width = Math.round(pct * 100) + '%';
-  $('load-status').textContent = `加载 1,600m 随机可破坏世界 + 12 种丧尸 + 6 大自动王牌军团... ${Math.round(pct * 100)}%`;
+  $('load-status').textContent = `加载 Cycles 烘焙高模贴图 + 24,000 活尸海 + 8 大自动兵种... ${Math.round(pct * 100)}%`;
 }).then(() => {
   initInstancedMeshes();
   generateRandomWorld(mapSeed);
   renderStarterCards();
-  $('load-status').textContent = '✅ 1,600m×1,600m 随机世界已就绪（4,000+ 活尸 · 30 万永久尸山视锥流式动态渲染）！';
+  $('load-status').textContent = '✅ 1,600m 随机世界已就绪（24,000 活尸海 · Cycles 烘焙高模贴图 · 双视角导播 · 36 卡肉鸽）！';
   requestAnimationFrame(tick);
 });
