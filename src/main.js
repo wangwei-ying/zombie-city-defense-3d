@@ -46,13 +46,13 @@ const BOSS_CATALOG = [
 ];
 
 const UNIT_META = {
-  tank:       { icon: '🚜', label: 'M1A2坦克',   model: 'tank_m1a2',   spd: 28, chaseDist: 34, chaseH: 13, scale: 1.0 },
-  flamer:     { icon: '🔥', label: '喷火战车',   model: 'flamer_tank', spd: 34, chaseDist: 34, chaseH: 13, scale: 1.0 },
-  tesla:      { icon: '⚡', label: '磁暴坦克',   model: 'tesla_tank',  spd: 27, chaseDist: 36, chaseH: 14, scale: 1.0 },
-  apache:     { icon: '🚁', label: '阿帕奇炮艇', model: 'apache_heli', spd: 68, chaseDist: 44, chaseH: 16, scale: 1.35 },
-  cultivator: { icon: '⚔️', label: '御剑剑仙',   model: 'cultivator',  spd: 66, chaseDist: 30, chaseH: 11, scale: 1.45 },
-  jet:        { icon: '✈️', label: 'F-22战机',   model: 'fighter_jet', spd: 138, chaseDist: 56, chaseH: 18, scale: 1.85 },
-  kaiju:      { icon: '🤖', label: '22m机甲',    model: 'kaiju_mech',  spd: 26, chaseDist: 64, chaseH: 26, scale: 1.0 },
+  tank:       { icon: '🚜', label: 'M1A2坦克',   model: 'tank_m1a2',   spd: 15.5, turnSpd: 1.7, isoDist: 78,  scale: 1.0 },
+  flamer:     { icon: '🔥', label: '喷火战车',   model: 'flamer_tank', spd: 18.0, turnSpd: 2.0, isoDist: 78,  scale: 1.0 },
+  tesla:      { icon: '⚡', label: '磁暴坦克',   model: 'tesla_tank',  spd: 14.5, turnSpd: 1.7, isoDist: 82,  scale: 1.0 },
+  apache:     { icon: '🚁', label: '阿帕奇炮艇', model: 'apache_heli', spd: 30.0, turnSpd: 2.3, isoDist: 96,  scale: 1.35 },
+  cultivator: { icon: '⚔️', label: '御剑剑仙',   model: 'cultivator',  spd: 32.0, turnSpd: 2.6, isoDist: 74,  scale: 1.45 },
+  jet:        { icon: '✈️', label: 'F-22战机',   model: 'fighter_jet', spd: 62.0, turnSpd: 1.35, isoDist: 125, scale: 1.85 },
+  kaiju:      { icon: '🤖', label: '22m机甲',    model: 'kaiju_mech',  spd: 12.5, turnSpd: 1.4, isoDist: 118, scale: 1.0 },
 };
 
 // ==================== 8 STARTER APEX SQUADS ====================
@@ -1325,19 +1325,20 @@ function selectMainChaseUnit(idx) {
   S.camMode = 'chase';
   const u = S.units[S.followIdx];
   const m = UNIT_META[u.type];
-  S.camDist = m.chaseDist;
-  S.camPitch = 0.32;
-  // Auto-point PiP to a different unit so main + PiP always show two different battlefronts!
+  S.camDist = m.isoDist;
+  S.camPitch = 0.78; // Rock-steady 2.5D isometric tactical angle (~45 deg) — ZERO dizziness!
   if (S.units.length > 1 && S.pipIdx === S.followIdx) {
     S.pipIdx = (S.followIdx + 1) % S.units.length;
   }
-  $('btn-cam-mode').textContent = `🎥 追尾:${m.icon}${m.label}#${u.id} [TAB切]`;
+  $('btn-cam-mode').textContent = `🎥 2.5D跟随:${m.icon}${m.label}#${u.id} [TAB切]`;
   updateRosterHUD();
 }
 
 function selectPipUnit(idx) {
   if (S.units.length === 0) return;
   S.pipIdx = ((idx % S.units.length) + S.units.length) % S.units.length;
+  const pu = S.units[S.pipIdx];
+  if (pu) { pipSmooth.x = pu.x; pipSmooth.y = pu.y; pipSmooth.z = pu.z; pipSmooth.init = true; }
   S.pipOpen = true;
   $('pip-frame').classList.remove('hidden');
   $('pip-restore').classList.add('hidden');
@@ -1346,9 +1347,9 @@ function selectPipUnit(idx) {
 
 function setFreeGodView() {
   S.camMode = 'free';
-  S.camPitch = 0.68;
+  S.camPitch = 0.78;
   S.camDist = Math.max(120, S.camDist);
-  $('btn-cam-mode').textContent = '🎥 自由上帝视角 [TAB切追尾]';
+  $('btn-cam-mode').textContent = '🎥 2.5D自由视角 [TAB切部队]';
   updateRosterHUD();
 }
 
@@ -1649,6 +1650,9 @@ let lastT = performance.now(), fpsFrames = 0, fpsAcc = 0, fps = 60, lbTimer = 0,
 const shellMat = new THREE.MeshBasicMaterial({ color: 0xffe090 });
 const missileMat = new THREE.MeshStandardMaterial({ color: 0x454b52, metalness: 0.7, roughness: 0.35 });
 
+let camLookY = 0;
+const pipSmooth = { x: 0, y: 0, z: 0, init: false };
+
 function tick(now) {
   requestAnimationFrame(tick);
   frameIdx++;
@@ -1657,7 +1661,7 @@ function tick(now) {
   fpsFrames++; fpsAcc += rawDt;
   if (fpsAcc >= 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsFrames = 0; fpsAcc = 0; }
 
-  // 1. Main Camera Control (God View vs Second-Person Over-the-Shoulder Chase View!)
+  // 1. Main Camera Control (Rock-Steady 2.5D Isometric View — ZERO auto-spin, ZERO jitter!)
   const pan = (120 + S.camDist * 0.65) * rawDt;
   const fx = -Math.sin(S.camYaw), fz = -Math.cos(S.camYaw);
   const rx = Math.cos(S.camYaw), rz = -Math.sin(S.camYaw);
@@ -1668,32 +1672,31 @@ function tick(now) {
   if (S.keys.has('KeyD') || S.keys.has('ArrowRight')) { S.camTx += rx * pan; S.camTz += rz * pan; manualMove = true; }
   if (manualMove && S.camMode === 'chase') setFreeGodView();
 
-  let lookY = getTerrainH(S.camTx, S.camTz);
+  let targetLookY = getTerrainH(S.camTx, S.camTz);
   if (S.camMode === 'chase' && S.units[S.followIdx]) {
     const u = S.units[S.followIdx];
-    const m = UNIT_META[u.type];
-    S.camTx += (u.x - S.camTx) * Math.min(1, rawDt * 6.0);
-    S.camTz += (u.z - S.camTz) * Math.min(1, rawDt * 6.0);
-    lookY = u.y + (u.type === 'kaiju' ? 12 : u.type === 'cultivator' ? 2.5 : 3.0);
-    // Smoothly swing behind the unit's heading when user isn't manually orbiting!
-    if (!S.rightDrag) {
-      S.camYaw = lerpAngle(S.camYaw, u.rotY, Math.min(1, rawDt * 2.4));
-    }
+    const followSmooth = Math.min(1, rawDt * 4.2);
+    S.camTx += (u.x - S.camTx) * followSmooth;
+    S.camTz += (u.z - S.camTz) * followSmooth;
+    // Smooth ground-anchored 2.5D target (never bounces wildly with unit steps or snaps yaw!)
+    targetLookY = getTerrainH(u.x, u.z) + (u.type === 'jet' ? 24 : u.type === 'apache' ? 12 : u.type === 'kaiju' ? 8 : 2.0);
   }
+  camLookY += (targetLookY - camLookY) * Math.min(1, rawDt * 4.5);
   S.camTx = Math.max(-740, Math.min(740, S.camTx));
   S.camTz = Math.max(-740, Math.min(740, S.camTz));
 
-  const sh = S.camShake > 0.005 ? S.camShake * 2.0 : 0;
-  S.camShake = Math.max(0, S.camShake - rawDt * 2.8);
+  // Very subtle, low-amplitude rumble ONLY on huge explosions/nukes (zero dizzy jitter!)
+  const sh = S.camShake > 0.35 ? Math.min(0.65, (S.camShake - 0.35) * 0.45) : 0;
+  S.camShake = Math.max(0, S.camShake - rawDt * 3.5);
   camera.position.set(
     S.camTx + Math.sin(S.camYaw) * Math.cos(S.camPitch) * S.camDist + (Math.random() - 0.5) * sh,
-    lookY + Math.sin(S.camPitch) * S.camDist + (Math.random() - 0.5) * sh,
+    camLookY + Math.sin(S.camPitch) * S.camDist + (Math.random() - 0.5) * sh,
     S.camTz + Math.cos(S.camYaw) * Math.cos(S.camPitch) * S.camDist + (Math.random() - 0.5) * sh
   );
-  camera.lookAt(S.camTx, lookY, S.camTz);
+  camera.lookAt(S.camTx, camLookY, S.camTz);
   updateFrustumFor(camera, camFrustum);
-  sun.position.set(S.camTx - 160, lookY + 220, S.camTz + 120);
-  sun.target.position.set(S.camTx, lookY, S.camTz);
+  sun.position.set(S.camTx - 160, camLookY + 220, S.camTz + 120);
+  sun.target.position.set(S.camTx, camLookY, S.camTz);
 
   // Dynamic Frustum-Culled Streaming for 300k Corpses + Trees + Grass!
   const camMoved =
@@ -1862,14 +1865,25 @@ function tick(now) {
       }
 
       const dx = u.tx - u.x, dz = u.tz - u.z, dist = Math.max(0.1, Math.hypot(dx, dz));
-      const spd = meta.spd * S.upg.unitSpd;
-      u.x = Math.max(-WORLD_HALF + 25, Math.min(WORLD_HALF - 25, u.x + (dx / dist) * spd * dt));
-      u.z = Math.max(-WORLD_HALF + 25, Math.min(WORLD_HALF - 25, u.z + (dz / dist) * spd * dt));
-      u.rotY = Math.atan2(-dx, -dz);
+      const desiredYaw = Math.atan2(-dx, -dz);
+      // Real physical turn-rate limit (no 180-deg instant teleport snaps!)
+      let yawDiff = ((desiredYaw - u.rotY + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      const maxTurn = meta.turnSpd * dt;
+      const appliedTurn = Math.max(-maxTurn, Math.min(maxTurn, yawDiff));
+      u.rotY += appliedTurn;
+      u.bank = ((u.bank || 0) * 0.88) + Math.max(-0.48, Math.min(0.48, (appliedTurn / Math.max(0.001, dt)) * -0.22)) * 0.12;
+
+      // Real inertial speed ramp & drive along actual heading vector!
+      const targetSpd = meta.spd * Math.min(1.65, S.upg.unitSpd) * (u.type === 'jet' ? 1.0 : Math.max(0.35, Math.cos(Math.min(Math.PI * 0.5, Math.abs(yawDiff)))));
+      u.curSpd = (u.curSpd || 0) + (targetSpd - (u.curSpd || 0)) * Math.min(1, dt * 2.8);
+      const fwdX = -Math.sin(u.rotY), fwdZ = -Math.cos(u.rotY);
+      u.x = Math.max(-WORLD_HALF + 25, Math.min(WORLD_HALF - 25, u.x + fwdX * u.curSpd * dt));
+      u.z = Math.max(-WORLD_HALF + 25, Math.min(WORLD_HALF - 25, u.z + fwdZ * u.curSpd * dt));
 
       if (u.type === 'jet') {
-        u.y = getTerrainH(u.x, u.z) + 54;
-        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, 0);
+        const ty = getTerrainH(u.x, u.z) + 52;
+        u.y += (ty - u.y) * Math.min(1, dt * 3.5);
+        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0, u.rotY, u.bank);
         if (dist < 145 && u.fireCd <= 0) {
           u.fireCd = 1.65; sfx.jet();
           for (let k = 0; k < S.upg.jetBombs; k++) {
@@ -1883,10 +1897,11 @@ function tick(now) {
           }
         }
       } else if (u.type === 'apache') {
-        // Low-altitude hovering gunship: circles densest swarm firing 30mm chain gun + Hydra rocket salvos!
-        u.step += dt * 16;
-        u.y = getTerrainH(u.x, u.z) + 24 + Math.sin(u.step * 0.2) * 1.4;
-        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0.14, u.rotY, 0);
+        // Low-altitude hovering gunship: smooth banking & altitude damping!
+        u.step += dt * 10;
+        const ty = getTerrainH(u.x, u.z) + 23 + Math.sin(u.step * 0.25) * 0.9;
+        u.y += (ty - u.y) * Math.min(1, dt * 4.0);
+        u.mesh.position.set(u.x, u.y, u.z); u.mesh.rotation.set(0.10, u.rotY, u.bank * 0.85);
         if (u.mgCd <= 0) {
           u.mgCd = 0.14;
           const nzi = findNearestZombieInRange(u.x, u.z, 115);
@@ -2276,23 +2291,35 @@ function tick(now) {
   renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
   composer.render();
 
-  // 4. Render Live Picture-in-Picture (PiP) Second-Person Director Camera in Bottom-Right Window!
+  // 4. Render Live Picture-in-Picture (PiP) 2.5D Isometric Second-Perspective Director Camera!
   if (S.running && S.pipOpen && !S.paused && S.units[S.pipIdx]) {
     const vp = $('pip-viewport');
     const rect = vp.getBoundingClientRect();
     if (rect.width > 20 && rect.height > 20) {
       const pu = S.units[S.pipIdx];
       const pm = UNIT_META[pu.type];
-      const bx = Math.sin(pu.rotY), bz = Math.cos(pu.rotY); // behind unit (unit faces -Z in local!)
-      const dist = pm.chaseDist * 0.92;
-      const py = pu.y + pm.chaseH;
+      if (!pipSmooth.init) { pipSmooth.x = pu.x; pipSmooth.y = pu.y; pipSmooth.z = pu.z; pipSmooth.init = true; }
+      const pLerp = Math.min(1, rawDt * 4.5);
+      pipSmooth.x += (pu.x - pipSmooth.x) * pLerp;
+      pipSmooth.z += (pu.z - pipSmooth.z) * pLerp;
+      const tgtPy = getTerrainH(pu.x, pu.z) + (pu.type === 'jet' ? 24 : pu.type === 'apache' ? 12 : pu.type === 'kaiju' ? 8 : 2.0);
+      pipSmooth.y += (tgtPy - pipSmooth.y) * pLerp;
+
+      // Rock-steady fixed 2.5D oblique isometric angle (46 deg pitch, fixed 0.62 azimuth — ZERO spin/jitter!)
+      const pipPitch = 0.80;
+      const pipYaw = 0.62;
+      const dist = pm.isoDist * 0.92;
       pipCamera.aspect = rect.width / rect.height;
       pipCamera.updateProjectionMatrix();
-      pipCamera.position.set(pu.x + bx * dist, py, pu.z + bz * dist);
-      pipCamera.lookAt(pu.x - bx * 14, pu.y + (pu.type === 'kaiju' ? 10 : 2.5), pu.z - bz * 14);
+      pipCamera.position.set(
+        pipSmooth.x + Math.sin(pipYaw) * Math.cos(pipPitch) * dist,
+        pipSmooth.y + Math.sin(pipPitch) * dist,
+        pipSmooth.z + Math.cos(pipYaw) * Math.cos(pipPitch) * dist
+      );
+      pipCamera.lookAt(pipSmooth.x, pipSmooth.y, pipSmooth.z);
       updateFrustumFor(pipCamera, pipFrustum);
 
-      // Stream zombies around PiP unit so the second camera sees its own live horde battle!
+      // Stream zombies around PiP unit so the 2.5D second camera sees its own live horde battle!
       uploadVisibleZombiesForFrustum(pipFrustum);
 
       const bottom = window.innerHeight - rect.bottom;
@@ -2303,7 +2330,7 @@ function tick(now) {
       renderer.render(scene, pipCamera);
       renderer.setScissorTest(false);
 
-      $('pip-title').textContent = `🎥 第二视角 · ${pm.icon} ${pm.label}#${pu.id}`;
+      $('pip-title').textContent = `🎥 2.5D第二视角 · ${pm.icon} ${pm.label}#${pu.id}`;
       $('pip-kills').textContent = `${pu.kills.toLocaleString()} 杀`;
     }
   }
