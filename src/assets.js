@@ -313,55 +313,262 @@ export class AssetLibrary {
       envMapIntensity: 0.55,
     });
 
-    // 3. VOLUMETRIC ANIMATED GLSL WILDFIRE SHADER (Crossed Alpha Flame Cards — ZERO Cones!)
+    // 3. TRUE 3D RAY-MARCHED VOLUMETRIC FIRE + BILLOWING SMOKE SHADER (Alfred et al. / THREE.Fire Algorithm!)
+    // Works from ANY camera angle (2.5D 45-deg overhead & 360-deg orbit) with ZERO flat cross-card seams!
+    this.fireUniforms = {
+      uTime: animUniforms.uTime,
+      uWind: { value: new THREE.Vector2(0.5, 0.3) },
+    };
     this.mats.volumetricFire = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: animUniforms.uTime,
-        uMap: { value: this.tex.fx_flame_sheet },
-      },
+      uniforms: this.fireUniforms,
       vertexShader: `
-        uniform float uTime;
-        varying vec2 vUv;
-        varying float vPhase;
+        varying vec3 vLocalPos;
+        varying vec3 vLocalCam;
+        varying float vSeed;
         void main() {
-          vUv = uv;
           #ifdef USE_INSTANCING
-            vPhase = instanceMatrix[3].x * 0.27 + instanceMatrix[3].z * 0.39;
-            vec3 pos = position;
-            // Realistic flickering wind-bend on upper flame tips!
-            float bend = uv.y * uv.y;
-            pos.x += sin(uTime * 8.5 + vPhase + uv.y * 5.0) * 0.45 * bend;
-            pos.z += cos(uTime * 7.2 + vPhase * 1.3 + uv.y * 4.0) * 0.35 * bend;
-            vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(pos, 1.0);
+            mat4 worldM = modelMatrix * instanceMatrix;
           #else
-            vPhase = 0.0;
-            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+            mat4 worldM = modelMatrix;
           #endif
-          gl_Position = projectionMatrix * mvPosition;
+          vec3 col0 = worldM[0].xyz;
+          vec3 col1 = worldM[1].xyz;
+          vec3 col2 = worldM[2].xyz;
+          float sx = max(0.0001, length(col0));
+          float sy = max(0.0001, length(col1));
+          float sz = max(0.0001, length(col2));
+          vec3 ax = col0 / sx;
+          vec3 ay = col1 / sy;
+          vec3 az = col2 / sz;
+          vec3 dCam = cameraPosition - worldM[3].xyz;
+          vLocalCam = vec3(dot(dCam, ax) / sx, dot(dCam, ay) / sy, dot(dCam, az) / sz);
+          vLocalPos = position;
+          vSeed = worldM[3].x * 0.13 + worldM[3].z * 0.29;
+          gl_Position = projectionMatrix * viewMatrix * (worldM * vec4(position, 1.0));
         }
       `,
       fragmentShader: `
+        precision highp float;
         uniform float uTime;
-        uniform sampler2D uMap;
-        varying vec2 vUv;
-        varying float vPhase;
+        uniform vec2 uWind;
+        varying vec3 vLocalPos;
+        varying vec3 vLocalCam;
+        varying float vSeed;
+
+        float hash31(vec3 p) {
+          p = fract(p * 0.1031);
+          p += dot(p, p.yzx + 33.33);
+          return fract((p.x + p.y) * p.z);
+        }
+
+        float noise3(vec3 x) {
+          vec3 i = floor(x);
+          vec3 f = fract(x);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(mix(hash31(i + vec3(0,0,0)), hash31(i + vec3(1,0,0)), f.x),
+                mix(hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), f.x), f.y),
+            mix(mix(hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), f.x),
+                mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), f.x), f.y),
+            f.z
+          );
+        }
+
+        float fbm3(vec3 p) {
+          float v = 0.0;
+          float a = 0.52;
+          for (int i = 0; i < 4; i++) {
+            v += a * noise3(p);
+            p = p * 2.06 + vec3(13.1, 7.7, 5.3);
+            a *= 0.48;
+          }
+          return v;
+        }
+
+        vec2 intersectBox(vec3 ro, vec3 invRd, vec3 bMin, vec3 bMax) {
+          vec3 t0 = (bMin - ro) * invRd;
+          vec3 t1 = (bMax - ro) * invRd;
+          vec3 tMin = min(t0, t1);
+          vec3 tMax = max(t0, t1);
+          float nearT = max(max(tMin.x, tMin.y), tMin.z);
+          float farT  = min(min(tMax.x, tMax.y), tMax.z);
+          return vec2(nearT, farT);
+        }
+
+        vec3 blackbodyFire(float t) {
+          // Physically-inspired blackbody ramp: deep red -> vivid orange -> golden yellow -> incandescent white core
+          vec3 c1 = vec3(0.58, 0.04, 0.004);
+          vec3 c2 = vec3(1.00, 0.36, 0.02);
+          vec3 c3 = vec3(1.00, 0.80, 0.24);
+          vec3 c4 = vec3(1.00, 0.98, 0.84);
+          if (t < 0.35) return mix(c1, c2, t / 0.35);
+          if (t < 0.72) return mix(c2, c3, (t - 0.35) / 0.37);
+          return mix(c3, c4, clamp((t - 0.72) / 0.28, 0.0, 1.0));
+        }
+
         void main() {
-          // Animated turbulent flame UV licking upward!
-          vec2 uv = vUv;
-          float wave = sin(uv.y * 10.0 - uTime * 11.0 + vPhase) * 0.055 * uv.y;
-          float wave2 = cos(uv.y * 17.0 - uTime * 16.0 + vPhase * 1.7) * 0.025 * uv.y;
-          uv.x = clamp(uv.x + wave + wave2, 0.01, 0.99);
-          vec4 tex = texture2D(uMap, uv);
-          float flick = 0.84 + 0.26 * sin(uTime * 15.0 + vPhase * 3.1);
-          if (tex.a < 0.06) discard;
-          // Boost hot inner fire core subtly while keeping natural dark outer smoke tips
-          gl_FragColor = vec4(tex.rgb * flick * 1.25, tex.a * 0.92);
+          vec3 ro = vLocalCam;
+          vec3 rd = normalize(vLocalPos - vLocalCam);
+          vec3 invRd = 1.0 / (rd + vec3(1e-6));
+          vec2 hit = intersectBox(ro, invRd, vec3(-0.5, 0.0, -0.5), vec3(0.5, 1.0, 0.5));
+          float tStart = max(0.0, hit.x);
+          float tEnd = hit.y;
+          if (tStart >= tEnd) discard;
+
+          const int STEPS = 14;
+          float dt = (tEnd - tStart) / float(STEPS);
+          float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+          float t = tStart + dt * dither;
+
+          vec3 accCol = vec3(0.0);
+          float accA = 0.0;
+          vec3 seedVec = vec3(vSeed * 1.7, vSeed * 0.9, vSeed * 2.3);
+
+          for (int i = 0; i < STEPS; i++) {
+            vec3 p = ro + rd * t;
+            float h = clamp(p.y, 0.0, 1.0);
+            // Lean flame naturally with battlefield wind!
+            vec3 q = p;
+            q.xz -= uWind * (h * h) * 0.24;
+
+            // Domain-warped 3D rising turbulence (true volumetric churning fire & smoke!)
+            vec3 flow = vec3(q.x * 3.6, q.y * 2.9 - uTime * 2.4, q.z * 3.6) + seedVec;
+            float nA = fbm3(flow);
+            float nB = fbm3(flow * 1.75 + vec3(nA * 1.4, -uTime * 1.3, -nA * 1.2));
+
+            // Natural wildfire plume shape: broad irregular glowing base tapering into licking tongues
+            float coneR = mix(0.42, 0.13, pow(h, 0.78));
+            float radial = length(q.xz) + (nB - 0.5) * (0.24 + h * 0.22);
+            float baseFade = smoothstep(0.0, 0.09, h) * smoothstep(1.0, 0.72, h);
+
+            // 1. Incandescent Fire Temperature Field
+            float flameMask = smoothstep(coneR, coneR * 0.08, radial) * smoothstep(0.84, 0.16, h) * smoothstep(0.0, 0.07, h);
+            float temp = clamp(flameMask * (0.55 + nA * 0.95) * (1.15 - h * 0.72), 0.0, 1.0);
+
+            // 2. Volumetric Billowing Charcoal Smoke above & around cooling flame tips!
+            float smokeR = mix(0.32, 0.48, h);
+            float smokeMask = smoothstep(smokeR, 0.05, radial - 0.05) * smoothstep(0.28, 0.62, h) * baseFade;
+            float smokeD = clamp((nA * 0.7 + nB * 0.5 - 0.36) * 2.1 * smokeMask, 0.0, 1.0);
+
+            float fireD = smoothstep(0.14, 0.58, temp) * 0.62;
+            float stepA = clamp((fireD + smokeD * 0.44) * dt * 3.6, 0.0, 0.92);
+
+            if (stepA > 0.004) {
+              vec3 fCol = blackbodyFire(temp) * (1.25 + temp * 0.85);
+              // Underside of smoke illuminated warmly by fire glow below!
+              vec3 sCol = mix(vec3(0.11, 0.10, 0.10), vec3(0.36, 0.15, 0.06), clamp(temp * 1.6, 0.0, 1.0));
+              vec3 col = mix(sCol, fCol, clamp(fireD / max(0.001, fireD + smokeD * 0.44), 0.0, 1.0));
+              accCol += (1.0 - accA) * col * stepA;
+              accA += (1.0 - accA) * stepA;
+              if (accA > 0.95) break;
+            }
+            t += dt;
+          }
+          if (accA < 0.02) discard;
+          gl_FragColor = vec4(accCol, accA);
         }
       `,
       transparent: true,
       depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: THREE.NormalBlending,
+      side: THREE.BackSide,
+    });
+
+    // 3B. TRUE 3D RAY-MARCHED VOLUMETRIC EXPLOSION FIREBALL -> CHURNING SMOKE CLOUD!
+    this.createBlastMaterial = (tintHex = 0xffffff) => new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: animUniforms.uTime,
+        uProg: { value: 0.0 },
+        uTint: { value: new THREE.Color(tintHex) },
+        uSeed: { value: Math.random() * 50.0 },
+      },
+      vertexShader: `
+        varying vec3 vLocalPos;
+        varying vec3 vLocalCam;
+        void main() {
+          vec3 col0 = modelMatrix[0].xyz;
+          vec3 col1 = modelMatrix[1].xyz;
+          vec3 col2 = modelMatrix[2].xyz;
+          float sx = max(0.0001, length(col0));
+          float sy = max(0.0001, length(col1));
+          float sz = max(0.0001, length(col2));
+          vec3 dCam = cameraPosition - modelMatrix[3].xyz;
+          vLocalCam = vec3(dot(dCam, col0 / sx) / sx, dot(dCam, col1 / sy) / sy, dot(dCam, col2 / sz) / sz);
+          vLocalPos = position;
+          gl_Position = projectionMatrix * viewMatrix * (modelMatrix * vec4(position, 1.0));
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        uniform float uTime;
+        uniform float uProg;
+        uniform vec3 uTint;
+        uniform float uSeed;
+        varying vec3 vLocalPos;
+        varying vec3 vLocalCam;
+
+        float hash31(vec3 p) {
+          p = fract(p * 0.1031);
+          p += dot(p, p.yzx + 33.33);
+          return fract((p.x + p.y) * p.z);
+        }
+        float noise3(vec3 x) {
+          vec3 i = floor(x); vec3 f = fract(x); f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(mix(hash31(i+vec3(0,0,0)), hash31(i+vec3(1,0,0)), f.x),
+                mix(hash31(i+vec3(0,1,0)), hash31(i+vec3(1,1,0)), f.x), f.y),
+            mix(mix(hash31(i+vec3(0,0,1)), hash31(i+vec3(1,0,1)), f.x),
+                mix(hash31(i+vec3(0,1,1)), hash31(i+vec3(1,1,1)), f.x), f.y), f.z);
+        }
+        float fbm(vec3 p) {
+          return 0.55 * noise3(p) + 0.30 * noise3(p * 2.1 + 7.3) + 0.15 * noise3(p * 4.3 + 19.1);
+        }
+        void main() {
+          vec3 ro = vLocalCam;
+          vec3 rd = normalize(vLocalPos - vLocalCam);
+          // Ray-sphere intersection (radius 1.0)
+          float b = dot(ro, rd);
+          float c = dot(ro, ro) - 1.0;
+          float disc = b * b - c;
+          if (disc < 0.0) discard;
+          float s = sqrt(disc);
+          float t0 = max(0.0, -b - s);
+          float t1 = -b + s;
+          if (t0 >= t1) discard;
+
+          const int STEPS = 10;
+          float dt = (t1 - t0) / float(STEPS);
+          float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+          float t = t0 + dt * dither;
+          vec3 accCol = vec3(0.0);
+          float accA = 0.0;
+          float fade = 1.0 - smoothstep(0.55, 1.0, uProg);
+
+          for (int i = 0; i < STEPS; i++) {
+            vec3 p = ro + rd * t;
+            float r = length(p);
+            float n = fbm(p * 2.7 - vec3(0.0, uProg * 2.4, 0.0) + vec3(uSeed));
+            float edge = 1.0 - smoothstep(0.32, 0.98, r + (n - 0.5) * 0.45);
+            float dens = edge * fade * 0.72;
+            if (dens > 0.02) {
+              // Early stage: white-orange incandescent fireball -> Late stage: glowing fissures inside dark explosion smoke!
+              float heat = clamp((1.0 - uProg * 1.15) * (1.25 - r * 0.65) + (n - 0.45) * 0.5, 0.0, 1.0);
+              vec3 fireC = mix(vec3(0.95, 0.28, 0.02), vec3(1.0, 0.94, 0.68), smoothstep(0.3, 0.85, heat)) * uTint * 1.5;
+              vec3 smokeC = vec3(0.12, 0.11, 0.11);
+              vec3 col = mix(smokeC, fireC, smoothstep(0.18, 0.62, heat));
+              float a = clamp(dens * dt * 2.8, 0.0, 0.9);
+              accCol += (1.0 - accA) * col * a;
+              accA += (1.0 - accA) * a;
+              if (accA > 0.94) break;
+            }
+            t += dt;
+          }
+          if (accA < 0.02) discard;
+          gl_FragColor = vec4(accCol, accA);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.BackSide,
     });
 
     // 4. REALISTIC TEXTURED ARTERIAL BLOOD STREAKS & VISCERAL BURST SPRITES (ZERO Red Marbles/Balloons!)

@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { AssetLibrary, ZOMBIE_TYPES, GIB_TYPES } from './assets.js';
 import { SFX } from './sfx.js';
+import { PhysicsWorld } from './physics.js';
 
 // ==================== WORLD CONSTANTS: 1,600m x 1,600m + 24,000 LIVE ZOMBIES + 300,000 STREAMED CORPSES ====================
 const WORLD_SPAN = 1600;
@@ -192,6 +193,9 @@ const swordGeo = new THREE.BoxGeometry(0.36, 5.4, 0.18);
 
 const assets = new AssetLibrary();
 const sfx = new SFX();
+const phys = new PhysicsWorld();
+const tmpQuat = new THREE.Quaternion();
+const tmpOff = new THREE.Vector3();
 
 // ==================== 2. 1,600m PROCEDURAL DEFORMABLE TERRAIN + 2048px BLOOD/ASH CANVAS ====================
 let mapSeed = Math.floor(Math.random() * 99999);
@@ -767,8 +771,9 @@ function initInstancedMeshes() {
   grassInst.receiveShadow = true; grassInst.frustumCulled = false; grassInst.count = 0;
   instGroup.add(grassInst);
 
-  // V7 Volumetric Animated GLSL 3-Plane Crossed Flame Sheets (ZERO Orange Cones!)
-  const fGeo = buildCrossCardsGeo(8.8, 11.2, 3, 0);
+  // V8 TRUE 3D RAY-MARCHED VOLUMETRIC FIRE BOUNDING BOXES (Alfred et al. / THREE.Fire — ZERO flat cross-planes!)
+  const fGeo = new THREE.BoxGeometry(1, 1, 1);
+  fGeo.translate(0, 0.5, 0);
   fireConeInst = new THREE.InstancedMesh(fGeo, assets.mats.volumetricFire, FIRE_VIS_CAP);
   fireConeInst.frustumCulled = false; fireConeInst.count = 0; instGroup.add(fireConeInst);
 
@@ -899,6 +904,8 @@ function generateRandomWorld(seed) {
     pos.setY(i, h);
   }
   terrainGeo.computeVertexNormals();
+  phys.resetWorld(terrainBaseH, TERRAIN_SEGS, WORLD_SPAN);
+  if (assets.fireUniforms) assets.fireUniforms.uWind.value.set(windX, windZ);
 
   surfCtx.fillStyle = '#485935';
   surfCtx.fillRect(0, 0, SURF_TEX, SURF_TEX);
@@ -957,6 +964,7 @@ function generateRandomWorld(seed) {
       worldGroup.add(bMesh);
       S.buildings.push({
         mesh: bMesh, x: bx, z: bz, baseY: by - 1.5, h: 30 * hs, r: 12,
+        physHandle: phys.addBuildingCollider(bx, by - 1.5, bz, 12, 30 * hs),
         hp: 420, maxHp: 420, collapsing: false, collapseT: 0, tiltX: (rnd() - 0.5) * 0.9, tiltZ: (rnd() - 0.5) * 0.9, dead: false,
       });
       const fIdx = worldToFireCell(bx, bz);
@@ -1136,14 +1144,15 @@ function spawnBloodPop(x, y, z, maxR = 3.6) {
 }
 
 function spawnFireball(x, y, z, maxS, hex = 0xff7a22) {
-  if (S.fireballs.length >= 85) { const old = S.fireballs.shift(); fxGroup.remove(old.mesh); old.mat.dispose(); }
-  const mat = assets.mats.explosionFlame.clone();
-  mat.color.setHex(hex === 0xff5a14 || hex === 0xff681a || hex === 0xff5a18 || hex === 0xff6418 || hex === 0xff7820 ? 0xffffff : hex);
-  mat.rotation = (Math.random() - 0.5) * 0.5;
-  const sp = new THREE.Sprite(mat);
-  sp.position.set(x, y + maxS * 0.35, z); sp.scale.setScalar(maxS * 0.75); fxGroup.add(sp);
-  S.fireballs.push({ mesh: sp, mat, maxS: maxS * 2.4, life: 0.42, maxL: 0.42 });
-  if (Math.random() < 0.6) spawnSmoke(x + (Math.random() - 0.5) * 4, y + 2, z + (Math.random() - 0.5) * 4, maxS * 2.2, false, 2.3);
+  if (S.fireballs.length >= 42) { const old = S.fireballs.shift(); fxGroup.remove(old.mesh); old.mat.dispose(); }
+  const isFire = hex === 0xff5a14 || hex === 0xff681a || hex === 0xff5a18 || hex === 0xff6418 || hex === 0xff7820 || hex === 0xff5a12 || hex === 0xff7a22;
+  const mat = assets.createBlastMaterial(isFire ? 0xffffff : hex);
+  const m = new THREE.Mesh(sphereGeo, mat);
+  m.position.set(x, y + maxS * 0.45, z);
+  m.scale.setScalar(maxS * 0.45);
+  fxGroup.add(m);
+  S.fireballs.push({ mesh: m, mat, maxS: Math.max(4.5, maxS * 1.45), life: 0.78, maxL: 0.78 });
+  if (Math.random() < 0.45) spawnSmoke(x + (Math.random() - 0.5) * 4, y + 3, z + (Math.random() - 0.5) * 4, maxS * 2.1, false, 2.4);
 }
 
 function spawnRing(x, z, maxR, hex = 0xd9b890) {
@@ -1183,14 +1192,12 @@ function spawnBeamColumn(x, z, rad, hex = 0x48e8ff, dur = 0.7) {
 
 function spawnRubble(x, y, z, count = 14) {
   for (let i = 0; i < count; i++) {
-    if (S.rubble.length >= RUBBLE_CAP) S.rubble.shift();
-    const a = Math.random() * Math.PI * 2, sp = 8 + Math.random() * 24;
-    S.rubble.push({
-      x: x + (Math.random() - 0.5) * 14, y: y + Math.random() * 14, z: z + (Math.random() - 0.5) * 14,
-      vx: Math.cos(a) * sp, vy: 8 + Math.random() * 18, vz: Math.sin(a) * sp,
-      rx: Math.random() * 6, ry: Math.random() * 6, rz: Math.random() * 6,
-      sx: (Math.random() - 0.5) * 10, sz: (Math.random() - 0.5) * 10, s: 0.8 + Math.random() * 1.8, life: 5.0,
-    });
+    const a = Math.random() * Math.PI * 2, sp = 10 + Math.random() * 24;
+    phys.spawnRubbleBody(
+      x + (Math.random() - 0.5) * 14, y + Math.random() * 14, z + (Math.random() - 0.5) * 14,
+      Math.cos(a) * sp, 8 + Math.random() * 18, Math.sin(a) * sp,
+      0.9 + Math.random() * 1.6
+    );
   }
 }
 
@@ -1246,6 +1253,7 @@ function aoeDestruction(cx, cz, rad, dmg, force, hex = 0xff5a14, ignite = true, 
 
   if (craterDepth > 0.2 && effRad >= 8) deformTerrainCrater(cx, cz, Math.min(62, effRad * 0.72), craterDepth);
   if (ignite) igniteGrass(cx, cz, effRad * 0.95);
+  phys.applyExplosionImpulse(cx, cy + 1.5, cz, effRad * 1.5, Math.min(2.6, force / 22));
 
   // Buildings collapse & crush zombies!
   for (const b of S.buildings) {
@@ -1254,8 +1262,9 @@ function aoeDestruction(cx, cz, rad, dmg, force, hex = 0xff5a14, ignite = true, 
       b.hp -= effDmg;
       if (b.hp <= 0) {
         b.collapsing = true; b.collapseT = 0;
+        phys.removeBuildingCollider(b.physHandle);
         S.destroyedBlds++; S.funds += 65 * S.upg.fundMul;
-        spawnRubble(b.x, b.baseY + b.h * 0.4, b.z, 18);
+        spawnRubble(b.x, b.baseY + b.h * 0.4, b.z, 16);
         for (let k = 0; k < 4; k++) spawnSmoke(b.x + (Math.random() - 0.5) * 14, b.baseY + 8 + k * 4, b.z + (Math.random() - 0.5) * 14, 18, false, 3.2);
         S.camShake = Math.max(S.camShake, 0.55);
         sfx.boom(1.3);
@@ -1270,7 +1279,7 @@ function aoeDestruction(cx, cz, rad, dmg, force, hex = 0xff5a14, ignite = true, 
     }
   }
 
-  // Trees snap, fly & catch fire!
+  // Trees snap & launch via real Rapier3D dynamic rigid bodies!
   for (const tr of S.trees) {
     if (tr.state !== 'stand') continue;
     const dx = tr.x - cx, dz = tr.z - cz, d = Math.hypot(dx, dz);
@@ -1278,10 +1287,12 @@ function aoeDestruction(cx, cz, rad, dmg, force, hex = 0xff5a14, ignite = true, 
       tr.hp -= effDmg;
       if (tr.hp <= 0) {
         tr.state = 'fall'; S.destroyedTrees++;
+        const ivx = (dx / Math.max(1, d)) * force * 0.55;
+        const ivy = 4 + Math.random() * 9;
+        const ivz = (dz / Math.max(1, d)) * force * 0.55;
         tr.fallDir = Math.atan2(dx, dz);
-        tr.vx = (dx / Math.max(1, d)) * force * 0.45;
-        tr.vy = 4 + Math.random() * 9;
-        tr.vz = (dz / Math.max(1, d)) * force * 0.45;
+        tr.vx = ivx; tr.vy = ivy; tr.vz = ivz;
+        phys.spawnFallingTreeBody(tr, ivx, ivy, ivz);
         if (ignite) { tr.burning = true; tr.burnT = 6.0; }
       }
     }
@@ -1693,8 +1704,13 @@ function syncNatureInstanced(useFrustum = true) {
     const idx = isPine ? pc : oc;
     if (idx >= TREE_CAP) continue;
     dummy.position.set(tr.x, tr.y, tr.z);
-    if (tr.state === 'stand') dummy.rotation.set(0, tr.rotY, 0);
-    else dummy.rotation.set(Math.cos(tr.fallDir) * tr.fallAng, tr.rotY, Math.sin(tr.fallDir) * tr.fallAng);
+    if (tr.quat) {
+      dummy.quaternion.copy(tr.quat);
+    } else if (tr.state === 'stand') {
+      dummy.rotation.set(0, tr.rotY, 0);
+    } else {
+      dummy.rotation.set(Math.cos(tr.fallDir) * tr.fallAng, tr.rotY, Math.sin(tr.fallDir) * tr.fallAng);
+    }
     dummy.scale.setScalar(tr.s);
     dummy.updateMatrix();
     if (isPine) {
@@ -1924,19 +1940,25 @@ function tick(now) {
         }
       }
       if (fireVis < FIRE_VIS_CAP - 1) {
-        const flick = 0.75 + Math.sin(S.elapsed * 14 + idx) * 0.35;
-        dummy.position.set(wx + Math.sin(idx) * 4, wy, wz + Math.cos(idx) * 4);
-        dummy.rotation.set(windX * 0.25, S.elapsed * 2 + idx, windZ * 0.25);
-        dummy.scale.set(1.2, flick * Math.min(1.4, fireFuel[idx] * 0.35), 1.2);
-        dummy.updateMatrix();
-        fireConeInst.setMatrixAt(fireVis++, dummy.matrix);
+        tmpSphere.center.set(wx, wy + 8, wz); tmpSphere.radius = 16;
+        if (camFrustum.intersectsSphere(tmpSphere)) {
+          const fuelH = Math.max(0.38, Math.min(1.35, fireFuel[idx] * 0.24));
+          dummy.position.set(wx + Math.sin(idx) * 3.5, wy - 0.6, wz + Math.cos(idx) * 3.5);
+          dummy.rotation.set(0, (idx * 1.17) % 6.28, 0);
+          dummy.scale.set(16.5, 19.0 * fuelH, 16.5);
+          dummy.updateMatrix();
+          fireConeInst.setMatrixAt(fireVis++, dummy.matrix);
+        }
       }
       if (fireFuel[idx] <= 0) { fireState[idx] = 2; activeFireCells.splice(i, 1); }
     }
     fireConeInst.count = fireVis;
     fireConeInst.instanceMatrix.needsUpdate = true;
 
-    // Collapsing Buildings & Falling Trees
+    // Step Open-Source Rapier3D WASM Rigid-Body Physics World!
+    phys.step(dt);
+
+    // Collapsing Buildings & Rapier3D Dynamic Falling Trees
     for (const b of S.buildings) {
       if (!b.collapsing || b.dead) continue;
       b.collapseT += dt;
@@ -1951,9 +1973,24 @@ function tick(now) {
       if (tr.burning && tr.state === 'stand') {
         tr.burnT -= dt;
         if (Math.random() < 0.08) spawnSmoke(tr.x, tr.y + 7, tr.z, 9, false, 2.0);
-        if (tr.burnT <= 0) { tr.state = 'fall'; tr.burning = false; S.destroyedTrees++; igniteGrass(tr.x, tr.z, 16); }
+        if (tr.burnT <= 0) {
+          tr.state = 'fall'; tr.burning = false; S.destroyedTrees++;
+          igniteGrass(tr.x, tr.z, 16);
+          phys.spawnFallingTreeBody(tr, windX * 8, 3, windZ * 8);
+        }
       }
-      if (tr.state === 'fall') {
+      if (tr.physBody) {
+        const p = tr.physBody.translation();
+        const q = tr.physBody.rotation();
+        if (!tr.quat) tr.quat = new THREE.Quaternion();
+        tr.quat.set(q.x, q.y, q.z, q.w);
+        // Offset trunk base from rigid-body center of mass along rotated local -Y axis!
+        tmpOff.set(0, -tr.physHalfH, 0).applyQuaternion(tr.quat);
+        tr.x = p.x + tmpOff.x;
+        tr.y = p.y + tmpOff.y;
+        tr.z = p.z + tmpOff.z;
+        natureDirty = true;
+      } else if (tr.state === 'fall') {
         tr.fallAng = Math.min(Math.PI * 0.49, tr.fallAng + dt * 2.2);
         tr.x += tr.vx * dt; tr.z += tr.vz * dt; tr.y += tr.vy * dt; tr.vy -= 26 * dt;
         const th = getTerrainH(tr.x, tr.z) + 0.4;
@@ -2210,7 +2247,7 @@ function tick(now) {
         let st = 0;
         queryZombies(u.x, u.z, 12, (zi) => { if (Math.hypot(zX[zi] - u.x, zZ[zi] - u.z) < 11.0) { killZombieIdx(zi, 30, 2, true, u); st++; } });
         addKills(st, u);
-        for (const tr of S.trees) if (tr.state === 'stand' && Math.hypot(tr.x - u.x, tr.z - u.z) < 9.5) { tr.state = 'fall'; tr.fallDir = u.rotY; S.destroyedTrees++; natureDirty = true; }
+        for (const tr of S.trees) if (tr.state === 'stand' && Math.hypot(tr.x - u.x, tr.z - u.z) < 9.5) { tr.state = 'fall'; tr.fallDir = u.rotY; S.destroyedTrees++; phys.spawnFallingTreeBody(tr, fwdX * 18, 5, fwdZ * 18); natureDirty = true; }
         if (u.fireCd <= 0) { u.fireCd = 1.85; u.breathT = 1.25; sfx.roar(); triggerFlash(u.x, u.y + 14, u.z, 0xff922e, 55, 0.7); }
         if (u.breathT > 0) {
           u.breathT -= dt;
@@ -2225,7 +2262,7 @@ function tick(now) {
         let cr = 0;
         queryZombies(u.x, u.z, 6.5, (zi) => { if (Z_SPEC_LIST[zType[zi]].key !== 'flyer' && Math.hypot(zX[zi] - u.x, zZ[zi] - u.z) < 5.6) { killZombieIdx(zi, 24, 2, true, u); cr++; } });
         if (cr > 0) { addKills(cr, u); if (u.treadT <= 0) { u.treadT = 0.16; paintSurface(u.x, u.z, 3.4, 'blood', 2); } }
-        for (const tr of S.trees) if (tr.state === 'stand' && Math.hypot(tr.x - u.x, tr.z - u.z) < 5.8) { tr.state = 'fall'; tr.fallDir = u.rotY; S.destroyedTrees++; natureDirty = true; }
+        for (const tr of S.trees) if (tr.state === 'stand' && Math.hypot(tr.x - u.x, tr.z - u.z) < 5.8) { tr.state = 'fall'; tr.fallDir = u.rotY; S.destroyedTrees++; phys.spawnFallingTreeBody(tr, fwdX * 14, 4, fwdZ * 14); natureDirty = true; }
 
         if (u.mgCd <= 0) {
           const cl = findBestAimClusterInRange(u.x, u.z, 90);
@@ -2403,18 +2440,17 @@ function tick(now) {
     }
     for (const g of GIB_TYPES) { flyGibInst[g].count = fCounts[g]; flyGibInst[g].instanceMatrix.needsUpdate = true; }
 
-    // Rubble, Blood Globs, FX Decay
+    // Rapier3D Rigid-Body Tumbling Concrete Rubble (real bounces, friction & hill rolling!)
     let rc = 0;
-    for (let i = S.rubble.length - 1; i >= 0; i--) {
-      const rb = S.rubble[i]; rb.life -= dt;
-      rb.x += rb.vx * dt; rb.y += rb.vy * dt; rb.z += rb.vz * dt; rb.vy -= 30 * dt; rb.rx += rb.sx * dt; rb.rz += rb.sz * dt;
-      const fl = getTerrainH(rb.x, rb.z) + 0.5;
-      if (rb.y < fl) { rb.y = fl; rb.vy *= -0.25; rb.vx *= 0.5; rb.vz *= 0.5; }
-      if (rb.life <= 0) { S.rubble.splice(i, 1); continue; }
-      if (rc < RUBBLE_CAP) {
-        dummy.position.set(rb.x, rb.y, rb.z); dummy.rotation.set(rb.rx, rb.ry, rb.rz); dummy.scale.setScalar(rb.s); dummy.updateMatrix();
-        rubbleInst.setMatrixAt(rc++, dummy.matrix);
-      }
+    for (let i = 0; i < phys.rubbleBodies.length && rc < RUBBLE_CAP; i++) {
+      const item = phys.rubbleBodies[i];
+      const p = item.rb.translation();
+      const q = item.rb.rotation();
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.quaternion.set(q.x, q.y, q.z, q.w);
+      dummy.scale.setScalar(item.s);
+      dummy.updateMatrix();
+      rubbleInst.setMatrixAt(rc++, dummy.matrix);
     }
     rubbleInst.count = rc; rubbleInst.instanceMatrix.needsUpdate = true;
 
@@ -2450,10 +2486,10 @@ function tick(now) {
       if (sm.life <= 0) { fxGroup.remove(sm.mesh); sm.mat.dispose(); S.smokePuffs.splice(i, 1); }
     }
     for (let i = S.fireballs.length - 1; i >= 0; i--) {
-      const f = S.fireballs[i]; f.life -= dt; f.mesh.position.y += dt * 5.2;
+      const f = S.fireballs[i]; f.life -= dt; f.mesh.position.y += dt * 4.5;
       const p = 1 - Math.max(0, f.life / f.maxL);
-      f.mesh.scale.setScalar(f.maxS * (p < 0.30 ? (0.35 + (p / 0.30) * 0.65) : (1.0 + (p - 0.30) * 0.4)));
-      f.mat.opacity = 0.95 * (1 - p * p);
+      f.mesh.scale.setScalar(f.maxS * (0.28 + Math.pow(p, 0.45) * 0.92));
+      if (f.mat.uniforms && f.mat.uniforms.uProg) f.mat.uniforms.uProg.value = p;
       if (f.life <= 0) { fxGroup.remove(f.mesh); f.mat.dispose(); S.fireballs.splice(i, 1); }
     }
     for (let i = S.rings.length - 1; i >= 0; i--) {
@@ -2558,13 +2594,16 @@ function tick(now) {
 }
 
 // ==================== 13. BOOTSTRAP ====================
-assets.loadAll((pct) => {
-  $('load-fill').style.width = Math.round(pct * 100) + '%';
-  $('load-status').textContent = `加载 Cycles 烘焙高模贴图 + 24,000 活尸海 + 8 大自动兵种... ${Math.round(pct * 100)}%`;
-}).then(() => {
+Promise.all([
+  phys.init(),
+  assets.loadAll((pct) => {
+    $('load-fill').style.width = Math.round(pct * 100) + '%';
+    $('load-status').textContent = `加载 Rapier3D 开源刚体物理引擎 + 3D 体积光追火焰 + 24,000 活尸海... ${Math.round(pct * 100)}%`;
+  }),
+]).then(() => {
   initInstancedMeshes();
   generateRandomWorld(mapSeed);
   renderStarterCards();
-  $('load-status').textContent = '✅ 1,600m 随机世界已就绪（24,000 活尸海 · Cycles 烘焙高模贴图 · 双视角导播 · 36 卡肉鸽）！';
+  $('load-status').textContent = '✅ Rapier3D 刚体物理 + 3D 光线步进体积火焰 + 24,000 活尸世界已就绪！';
   requestAnimationFrame(tick);
 });
