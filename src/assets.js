@@ -313,8 +313,8 @@ export class AssetLibrary {
       envMapIntensity: 0.55,
     });
 
-    // 3. TRUE 3D RAY-MARCHED VOLUMETRIC FIRE + BILLOWING SMOKE SHADER (Alfred et al. / THREE.Fire Algorithm!)
-    // Works from ANY camera angle (2.5D 45-deg overhead & 360-deg orbit) with ZERO flat cross-card seams!
+    // 3. REALISTIC ADVANCING WILDFIRE-FRONT FLAME SHADER (Cylindrical Billboard + High-Freq Turbulent Licks + Additive Glow!)
+    // Zero blocky cubes, zero flat '*' cross-seams, zero muddy grey jelly — crisp low-hugging brushfire flames!
     this.fireUniforms = {
       uTime: animUniforms.uTime,
       uWind: { value: new THREE.Vector2(0.5, 0.3) },
@@ -322,155 +322,120 @@ export class AssetLibrary {
     this.mats.volumetricFire = new THREE.ShaderMaterial({
       uniforms: this.fireUniforms,
       vertexShader: `
-        varying vec3 vLocalPos;
-        varying vec3 vLocalCam;
+        uniform float uTime;
+        uniform vec2 uWind;
+        varying vec2 vUv;
         varying float vSeed;
         void main() {
+          vUv = uv;
           #ifdef USE_INSTANCING
-            mat4 worldM = modelMatrix * instanceMatrix;
+            mat4 wm = modelMatrix * instanceMatrix;
           #else
-            mat4 worldM = modelMatrix;
+            mat4 wm = modelMatrix;
           #endif
-          vec3 col0 = worldM[0].xyz;
-          vec3 col1 = worldM[1].xyz;
-          vec3 col2 = worldM[2].xyz;
-          float sx = max(0.0001, length(col0));
-          float sy = max(0.0001, length(col1));
-          float sz = max(0.0001, length(col2));
-          vec3 ax = col0 / sx;
-          vec3 ay = col1 / sy;
-          vec3 az = col2 / sz;
-          vec3 dCam = cameraPosition - worldM[3].xyz;
-          vLocalCam = vec3(dot(dCam, ax) / sx, dot(dCam, ay) / sy, dot(dCam, az) / sz);
-          vLocalPos = position;
-          vSeed = worldM[3].x * 0.13 + worldM[3].z * 0.29;
-          gl_Position = projectionMatrix * viewMatrix * (worldM * vec4(position, 1.0));
+          vec3 center = wm[3].xyz;
+          float sx = length(wm[0].xyz);
+          float sy = length(wm[1].xyz);
+          vSeed = fract(sin(dot(center.xz, vec2(12.9898, 78.233))) * 43758.5453) * 100.0;
+
+          // Cylindrical billboard facing camera horizontally so flames look full & natural at 45-deg 2.5D & 360-deg orbit!
+          vec3 toCam = cameraPosition - center;
+          vec3 fwdXZ = normalize(vec3(toCam.x, 0.0, toCam.z) + vec3(1e-5, 0.0, 0.0));
+          vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), fwdXZ));
+          vec3 up = vec3(0.0, 1.0, 0.0);
+
+          // Tilt slightly toward camera pitch so overhead 2.5D view sees full flame height without foreshortening
+          vec3 camUp = normalize(mix(up, normalize(cross(fwdXZ, right)), 0.25));
+
+          // Wind lean & organic upper tip flutter
+          float h = position.y; // 0..1
+          vec3 windLean = vec3(uWind.x, 0.0, uWind.y) * (h * h) * (sy * 0.24);
+          float flutter = sin(uTime * 11.0 + vSeed + h * 5.0) * 0.14 * h * sx;
+
+          vec3 worldPos = center
+            + right * (position.x * sx + flutter)
+            + camUp * (h * sy)
+            + windLean;
+          gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
         }
       `,
       fragmentShader: `
         precision highp float;
         uniform float uTime;
-        uniform vec2 uWind;
-        varying vec3 vLocalPos;
-        varying vec3 vLocalCam;
+        varying vec2 vUv;
         varying float vSeed;
 
-        float hash31(vec3 p) {
-          p = fract(p * 0.1031);
-          p += dot(p, p.yzx + 33.33);
-          return fract((p.x + p.y) * p.z);
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
         }
-
-        float noise3(vec3 x) {
-          vec3 i = floor(x);
-          vec3 f = fract(x);
+        float noise2(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
           f = f * f * (3.0 - 2.0 * f);
           return mix(
-            mix(mix(hash31(i + vec3(0,0,0)), hash31(i + vec3(1,0,0)), f.x),
-                mix(hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), f.x), f.y),
-            mix(mix(hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), f.x),
-                mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), f.x), f.y),
-            f.z
+            mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+            f.y
           );
         }
-
-        float fbm3(vec3 p) {
-          float v = 0.0;
-          float a = 0.52;
-          for (int i = 0; i < 4; i++) {
-            v += a * noise3(p);
-            p = p * 2.06 + vec3(13.1, 7.7, 5.3);
+        float fbm(vec2 p) {
+          float v = 0.0, a = 0.52;
+          for (int i = 0; i < 5; i++) {
+            v += a * noise2(p);
+            p = p * 2.08 + vec2(7.3, 13.7);
             a *= 0.48;
           }
           return v;
         }
 
-        vec2 intersectBox(vec3 ro, vec3 invRd, vec3 bMin, vec3 bMax) {
-          vec3 t0 = (bMin - ro) * invRd;
-          vec3 t1 = (bMax - ro) * invRd;
-          vec3 tMin = min(t0, t1);
-          vec3 tMax = max(t0, t1);
-          float nearT = max(max(tMin.x, tMin.y), tMin.z);
-          float farT  = min(min(tMax.x, tMax.y), tMax.z);
-          return vec2(nearT, farT);
-        }
-
-        vec3 blackbodyFire(float t) {
-          // Physically-inspired blackbody ramp: deep red -> vivid orange -> golden yellow -> incandescent white core
-          vec3 c1 = vec3(0.58, 0.04, 0.004);
-          vec3 c2 = vec3(1.00, 0.36, 0.02);
-          vec3 c3 = vec3(1.00, 0.80, 0.24);
-          vec3 c4 = vec3(1.00, 0.98, 0.84);
-          if (t < 0.35) return mix(c1, c2, t / 0.35);
-          if (t < 0.72) return mix(c2, c3, (t - 0.35) / 0.37);
-          return mix(c3, c4, clamp((t - 0.72) / 0.28, 0.0, 1.0));
-        }
-
         void main() {
-          vec3 ro = vLocalCam;
-          vec3 rd = normalize(vLocalPos - vLocalCam);
-          vec3 invRd = 1.0 / (rd + vec3(1e-6));
-          vec2 hit = intersectBox(ro, invRd, vec3(-0.5, 0.0, -0.5), vec3(0.5, 1.0, 0.5));
-          float tStart = max(0.0, hit.x);
-          float tEnd = hit.y;
-          if (tStart >= tEnd) discard;
+          vec2 uv = vUv;
+          float x = (uv.x - 0.5) * 2.0; // -1..1
+          float y = uv.y;               // 0..1
 
-          const int STEPS = 14;
-          float dt = (tEnd - tStart) / float(STEPS);
-          float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-          float t = tStart + dt * dither;
+          // Rising domain-warped turbulent fire tongues!
+          float t = uTime * 3.1 + vSeed;
+          float n1 = fbm(vec2(x * 2.6 + vSeed * 0.3, y * 2.8 - t));
+          float n2 = fbm(vec2(x * 5.2 - n1 * 1.4, y * 5.4 - t * 1.65));
 
-          vec3 accCol = vec3(0.0);
-          float accA = 0.0;
-          vec3 seedVec = vec3(vSeed * 1.7, vSeed * 0.9, vSeed * 2.3);
+          // Multi-tongue jagged brushfire silhouette: wide grounded ember base -> sharp flickering licking tips
+          float xWarp = x + (n1 - 0.5) * (0.45 + y * 0.72) + (n2 - 0.5) * 0.25;
+          float taper = mix(0.88, 0.16, pow(y, 0.82));
+          float shape = 1.0 - smoothstep(taper * 0.18, taper, abs(xWarp));
 
-          for (int i = 0; i < STEPS; i++) {
-            vec3 p = ro + rd * t;
-            float h = clamp(p.y, 0.0, 1.0);
-            // Lean flame naturally with battlefield wind!
-            vec3 q = p;
-            q.xz -= uWind * (h * h) * 0.24;
+          // Vertical energy decay + sharp flickering tip breakup
+          float baseIn = smoothstep(0.0, 0.10, y);
+          float tipOut = smoothstep(1.0, 0.18, y + (n2 - 0.48) * 0.55);
+          float intensity = shape * baseIn * tipOut * (0.65 + n2 * 0.75);
+          intensity = smoothstep(0.14, 0.92, intensity);
+          if (intensity < 0.02) discard;
 
-            // Domain-warped 3D rising turbulence (true volumetric churning fire & smoke!)
-            vec3 flow = vec3(q.x * 3.6, q.y * 2.9 - uTime * 2.4, q.z * 3.6) + seedVec;
-            float nA = fbm3(flow);
-            float nB = fbm3(flow * 1.75 + vec3(nA * 1.4, -uTime * 1.3, -nA * 1.2));
+          // Authentic blackbody fire gradient: crimson tip -> vivid orange body -> golden yellow -> hot white-gold base
+          float core = clamp(intensity * (1.28 - y * 0.78), 0.0, 1.0);
+          vec3 col = mix(vec3(0.75, 0.08, 0.005), vec3(1.0, 0.36, 0.02), smoothstep(0.05, 0.42, core));
+          col = mix(col, vec3(1.0, 0.82, 0.26), smoothstep(0.42, 0.78, core));
+          col = mix(col, vec3(1.0, 0.97, 0.80), smoothstep(0.78, 0.98, core));
 
-            // Natural wildfire plume shape: broad irregular glowing base tapering into licking tongues
-            float coneR = mix(0.42, 0.13, pow(h, 0.78));
-            float radial = length(q.xz) + (nB - 0.5) * (0.24 + h * 0.22);
-            float baseFade = smoothstep(0.0, 0.09, h) * smoothstep(1.0, 0.72, h);
-
-            // 1. Incandescent Fire Temperature Field
-            float flameMask = smoothstep(coneR, coneR * 0.08, radial) * smoothstep(0.84, 0.16, h) * smoothstep(0.0, 0.07, h);
-            float temp = clamp(flameMask * (0.55 + nA * 0.95) * (1.15 - h * 0.72), 0.0, 1.0);
-
-            // 2. Volumetric Billowing Charcoal Smoke above & around cooling flame tips!
-            float smokeR = mix(0.32, 0.48, h);
-            float smokeMask = smoothstep(smokeR, 0.05, radial - 0.05) * smoothstep(0.28, 0.62, h) * baseFade;
-            float smokeD = clamp((nA * 0.7 + nB * 0.5 - 0.36) * 2.1 * smokeMask, 0.0, 1.0);
-
-            float fireD = smoothstep(0.14, 0.58, temp) * 0.62;
-            float stepA = clamp((fireD + smokeD * 0.44) * dt * 3.6, 0.0, 0.92);
-
-            if (stepA > 0.004) {
-              vec3 fCol = blackbodyFire(temp) * (1.25 + temp * 0.85);
-              // Underside of smoke illuminated warmly by fire glow below!
-              vec3 sCol = mix(vec3(0.11, 0.10, 0.10), vec3(0.36, 0.15, 0.06), clamp(temp * 1.6, 0.0, 1.0));
-              vec3 col = mix(sCol, fCol, clamp(fireD / max(0.001, fireD + smokeD * 0.44), 0.0, 1.0));
-              accCol += (1.0 - accA) * col * stepA;
-              accA += (1.0 - accA) * stepA;
-              if (accA > 0.95) break;
-            }
-            t += dt;
-          }
-          if (accA < 0.02) discard;
-          gl_FragColor = vec4(accCol, accA);
+          // Subtle edge fade at bottom so flames kiss charred ground seamlessly
+          float alpha = intensity * (0.88 - y * 0.28);
+          gl_FragColor = vec4(col * alpha * 1.15, alpha);
         }
       `,
       transparent: true,
       depthWrite: false,
-      side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+
+    // 3A. Glowing Rising Wildfire Ember Sparks!
+    this.mats.emberSpark = new THREE.MeshBasicMaterial({
+      color: 0xffaa33,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
 
     // 3B. TRUE 3D RAY-MARCHED VOLUMETRIC EXPLOSION FIREBALL -> CHURNING SMOKE CLOUD!

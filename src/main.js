@@ -12,7 +12,7 @@ import { PhysicsWorld } from './physics.js';
 const WORLD_SPAN = 1600;
 const WORLD_HALF = 800;
 const TERRAIN_SEGS = 160;
-const FIRE_GRID = 80;
+const FIRE_GRID = 160;
 const FIRE_CELL = WORLD_SPAN / FIRE_GRID;
 const MATCH_SECONDS = 180;
 
@@ -277,11 +277,21 @@ function paintSurface(wx, wz, worldRadius, kind = 'blood', splashes = 3) {
       surfCtx.fillStyle = grad;
       surfCtx.beginPath(); surfCtx.arc(cx, cy, pxR, 0, Math.PI * 2); surfCtx.fill();
     }
+  } else if (kind === 'ember') {
+    // Glowing orange-red ember scorch rim along the active advancing wildfire edge!
+    const grad = surfCtx.createRadialGradient(cx, cy, pxR * 0.25, cx, cy, pxR);
+    grad.addColorStop(0.0, 'rgba(20, 17, 15, 0.90)');
+    grad.addColorStop(0.68, 'rgba(72, 24, 8, 0.78)');
+    grad.addColorStop(0.88, 'rgba(215, 78, 14, 0.62)');
+    grad.addColorStop(1.0, 'rgba(215, 78, 14, 0.0)');
+    surfCtx.fillStyle = grad;
+    surfCtx.beginPath(); surfCtx.arc(cx, cy, pxR, 0, Math.PI * 2); surfCtx.fill();
   } else {
-    const grad = surfCtx.createRadialGradient(cx, cy, pxR * 0.15, cx, cy, pxR);
-    grad.addColorStop(0.0, 'rgba(18, 16, 15, 0.92)');
-    grad.addColorStop(0.65, 'rgba(32, 28, 24, 0.72)');
-    grad.addColorStop(1.0, 'rgba(32, 28, 24, 0.0)');
+    // Matte blackened scorched ash left behind after the fire front passes!
+    const grad = surfCtx.createRadialGradient(cx, cy, pxR * 0.2, cx, cy, pxR);
+    grad.addColorStop(0.0, 'rgba(18, 16, 15, 0.95)');
+    grad.addColorStop(0.72, 'rgba(28, 25, 22, 0.78)');
+    grad.addColorStop(1.0, 'rgba(28, 25, 22, 0.0)');
     surfCtx.fillStyle = grad;
     surfCtx.beginPath(); surfCtx.arc(cx, cy, pxR, 0, Math.PI * 2); surfCtx.fill();
   }
@@ -329,20 +339,27 @@ function worldToFireCell(wx, wz) {
   return cz * FIRE_GRID + cx;
 }
 
-function igniteGrass(wx, wz, radius = 18) {
+function igniteGrass(wx, wz, radius = 16) {
   const steps = Math.max(1, Math.ceil(radius / FIRE_CELL));
   const c0x = Math.floor((wx + WORLD_HALF) / FIRE_CELL);
   const c0z = Math.floor((wz + WORLD_HALF) / FIRE_CELL);
+  const innerR = Math.max(0, radius - FIRE_CELL * 1.15);
   for (let dz = -steps; dz <= steps; dz++) {
     for (let dx = -steps; dx <= steps; dx++) {
       const cx = c0x + dx, cz = c0z + dz;
       if (cx < 0 || cx >= FIRE_GRID || cz < 0 || cz >= FIRE_GRID) continue;
-      if (Math.hypot(dx * FIRE_CELL, dz * FIRE_CELL) > radius + 8) continue;
+      const dist = Math.hypot(dx * FIRE_CELL, dz * FIRE_CELL);
+      if (dist > radius + 3) continue;
       const idx = cz * FIRE_GRID + cx;
-      if (fireState[idx] === 0 && activeFireCells.length < 480) {
+      if (fireState[idx] !== 0) continue;
+      if (dist < innerR) {
+        // Interior of blast is instantly scorched black — flames ONLY burn along the advancing outer ring!
+        fireState[idx] = 2;
+        fireFuel[idx] = 0;
+      } else if (activeFireCells.length < 620) {
         fireState[idx] = 1;
-        fireFuel[idx] = 6.5 + Math.random() * 4.0;
-        activeFireCells.push({ idx, cx, cz, spreadT: 0.38 + Math.random() * 0.45 });
+        fireFuel[idx] = 2.6 + Math.random() * 1.6;
+        activeFireCells.push({ idx, cx, cz, spreadT: 0.35 + Math.random() * 0.45 });
       }
     }
   }
@@ -518,7 +535,8 @@ const permGibInst = {};
 let corpseBodyInst = null;
 let bloodGlobInst = null;
 let pineTrunkInst = null, pineLeafInst = null, oakTrunkInst = null, oakLeafInst = null;
-let grassInst = null, fireConeInst = null, rubbleInst = null;
+let grassInst = null, fireConeInst = null, emberInst = null, rubbleInst = null;
+const embers = [];
 
 const STREAM_GRID = 16;
 const STREAM_CELL = WORLD_SPAN / STREAM_GRID;
@@ -526,7 +544,7 @@ const MAX_WORLD_CORPSES = 300000;
 const VIS_BODY_BUDGET = 3600;
 const VIS_GIB_BUDGET = 1200;
 const BLOOD_GLOB_CAP = 2200;
-const TREE_CAP = 420, GRASS_CAP = 2600, FIRE_VIS_CAP = 650, RUBBLE_CAP = 360;
+const TREE_CAP = 420, GRASS_CAP = 2600, FIRE_VIS_CAP = 1400, EMBER_CAP = 700, RUBBLE_CAP = 360;
 
 const dummy = new THREE.Object3D();
 const pileHeightMap = new Map();
@@ -771,11 +789,14 @@ function initInstancedMeshes() {
   grassInst.receiveShadow = true; grassInst.frustumCulled = false; grassInst.count = 0;
   instGroup.add(grassInst);
 
-  // V8 TRUE 3D RAY-MARCHED VOLUMETRIC FIRE BOUNDING BOXES (Alfred et al. / THREE.Fire — ZERO flat cross-planes!)
-  const fGeo = new THREE.BoxGeometry(1, 1, 1);
+  // V9 ADVANCING FIRE-FRONT CYLINDRICAL BILLBOARD FLAME TONGUES + RISING GLOWING EMBER SPARKS!
+  const fGeo = new THREE.PlaneGeometry(1, 1);
   fGeo.translate(0, 0.5, 0);
   fireConeInst = new THREE.InstancedMesh(fGeo, assets.mats.volumetricFire, FIRE_VIS_CAP);
   fireConeInst.frustumCulled = false; fireConeInst.count = 0; instGroup.add(fireConeInst);
+
+  emberInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.18, 0.18, 0.18), assets.mats.emberSpark, EMBER_CAP);
+  emberInst.frustumCulled = false; emberInst.count = 0; instGroup.add(emberInst);
 
   rubbleInst = new THREE.InstancedMesh(
     new THREE.BoxGeometry(1.6, 1.2, 1.4),
@@ -885,13 +906,13 @@ function generateRandomWorld(seed) {
   S.shells = []; S.missiles = []; S.rains = []; S.nukes = []; S.mushrooms = []; S.fireballs = []; S.rings = [];
   S.bolts = []; S.beams = []; S.smokePuffs = []; S.bloodGlobs = []; S.bloodPops = []; S.gibs = []; S.rubble = [];
   zCount = 0; zDead.fill(0);
-  activeFireCells = []; pileHeightMap.clear();
+  activeFireCells = []; embers.length = 0; pileHeightMap.clear();
   resetCorpseChunks();
   S.permCorpses = 0; S.renderedCorpses = 0; S.renderedZombies = 0;
   for (const t of ZOMBIE_TYPES) zInst[t].count = 0;
   for (const g of GIB_TYPES) { flyGibInst[g].count = 0; permGibInst[g].count = 0; }
   corpseBodyInst.count = 0;
-  bloodGlobInst.count = 0; fireConeInst.count = 0; rubbleInst.count = 0;
+  bloodGlobInst.count = 0; fireConeInst.count = 0; emberInst.count = 0; rubbleInst.count = 0;
 
   // 1. Deformable 3D Terrain
   terrainGeo = new THREE.PlaneGeometry(WORLD_SPAN, WORLD_SPAN, TERRAIN_SEGS, TERRAIN_SEGS);
@@ -967,8 +988,12 @@ function generateRandomWorld(seed) {
         physHandle: phys.addBuildingCollider(bx, by - 1.5, bz, 12, 30 * hs),
         hp: 420, maxHp: 420, collapsing: false, collapseT: 0, tiltX: (rnd() - 0.5) * 0.9, tiltZ: (rnd() - 0.5) * 0.9, dead: false,
       });
-      const fIdx = worldToFireCell(bx, bz);
-      if (fIdx >= 0) fireState[fIdx] = 3;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const fIdx = worldToFireCell(bx + dx * FIRE_CELL, bz + dz * FIRE_CELL);
+          if (fIdx >= 0) fireState[fIdx] = 3;
+        }
+      }
     }
     for (let f = 0; f < 3; f++) {
       const fx = tcx + (rnd() - 0.5) * 180, fz = tcz + (rnd() - 0.5) * 180;
@@ -1900,65 +1925,126 @@ function tick(now) {
       }
     }
 
-    // ==================== SPREADING GRASS WILDFIRE PHYSICS ====================
+    // ==================== REALISTIC PERIMETER-ONLY ADVANCING WILDFIRE FRONT (160x160 = 10m CELLS!) ====================
+    // Real brushfires burn ONLY along the advancing outer boundary against unburned grass, leaving charred black earth inside!
     let fireVis = 0;
+    const dirs4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     for (let i = activeFireCells.length - 1; i >= 0; i--) {
       const fc = activeFireCells[i], idx = fc.idx;
-      fireFuel[idx] -= dt * 0.65;
-      fc.spreadT -= dt * S.upg.fireSpread;
       const wx = (fc.cx + 0.5) * FIRE_CELL - WORLD_HALF;
       const wz = (fc.cz + 0.5) * FIRE_CELL - WORLD_HALF;
       const wy = getTerrainH(wx, wz);
 
+      // Detect which edges border UNBURNED green grass (state === 0) -> ONLY edge cells carry active flames!
+      let unburnedEdges = 0;
+      let edgeNX = 0, edgeNZ = 0;
+      for (let d = 0; d < 4; d++) {
+        const nx = fc.cx + dirs4[d][0], nz = fc.cz + dirs4[d][1];
+        if (nx >= 0 && nx < FIRE_GRID && nz >= 0 && nz < FIRE_GRID) {
+          if (fireState[nz * FIRE_GRID + nx] === 0) {
+            unburnedEdges++;
+            edgeNX += dirs4[d][0];
+            edgeNZ += dirs4[d][1];
+          }
+        }
+      }
+
+      // Interior cells surrounded by burned/burning grass extinguish quickly into charred black earth!
+      if (unburnedEdges === 0) {
+        fireFuel[idx] -= dt * 3.6;
+        if (fireFuel[idx] <= 0) {
+          fireState[idx] = 2;
+          paintSurface(wx, wz, 7.6, 'char', 0);
+          activeFireCells.splice(i, 1);
+          continue;
+        }
+      } else {
+        fireFuel[idx] -= dt * 0.72;
+      }
+
+      fc.spreadT -= dt * S.upg.fireSpread;
       if (fc.spreadT <= 0) {
-        fc.spreadT = 0.62 + Math.random() * 0.50;
-        paintSurface(wx, wz, 14, 'char', 0);
+        fc.spreadT = 0.52 + Math.random() * 0.45;
+        paintSurface(wx, wz, 7.4, unburnedEdges > 0 ? 'ember' : 'char', 0);
         for (const g of S.grassTufts) if (g.alive && g.cell === idx) { g.alive = false; natureDirty = true; }
-        for (const tr of S.trees) if (tr.state === 'stand' && !tr.burning && Math.hypot(tr.x - wx, tr.z - wz) < 15) { tr.burning = true; tr.burnT = 5.0; }
+        for (const tr of S.trees) if (tr.state === 'stand' && !tr.burning && Math.hypot(tr.x - wx, tr.z - wz) < 11) { tr.burning = true; tr.burnT = 4.8; }
+
         let fk = 0;
-        queryZombies(wx, wz, 16, (zi) => {
-          if (Z_SPEC_LIST[zType[zi]].key !== 'flyer' && Math.hypot(zX[zi] - wx, zZ[zi] - wz) < 16) {
-            zHp[zi] -= 60 * S.upg.fireDmg;
+        queryZombies(wx, wz, 11, (zi) => {
+          if (Z_SPEC_LIST[zType[zi]].key !== 'flyer' && Math.hypot(zX[zi] - wx, zZ[zi] - wz) < 11) {
+            zHp[zi] -= 65 * S.upg.fireDmg;
             if (zHp[zi] <= 0) { killZombieIdx(zi, 14, 1, true); fk++; }
           }
         });
         addKills(fk);
-        if (Math.random() < 0.30) spawnSmoke(wx, wy + 5, wz, 11, false, 2.2);
+        if (Math.random() < 0.16) spawnSmoke(wx, wy + 2.6, wz, 7.5, false, 2.4);
 
-        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          const bias = (dx * windX + dz * windZ) > 0 ? 0.55 : 0.24;
-          if (Math.random() < bias) {
-            const nx = fc.cx + dx, nz = fc.cz + dz;
-            if (nx >= 0 && nx < FIRE_GRID && nz >= 0 && nz < FIRE_GRID) {
-              const nIdx = nz * FIRE_GRID + nx;
-              if (fireState[nIdx] === 0 && activeFireCells.length < 480) {
-                fireState[nIdx] = 1; fireFuel[nIdx] = 5.5 + Math.random() * 4.0;
-                activeFireCells.push({ idx: nIdx, cx: nx, cz: nz, spreadT: 0.5 + Math.random() * 0.6 });
-              }
-            }
+        // Spread fire front outward into adjacent UNBURNED grass cells (biased downwind!)
+        for (let d = 0; d < 4; d++) {
+          const dx = dirs4[d][0], dz = dirs4[d][1];
+          const nx = fc.cx + dx, nz = fc.cz + dz;
+          if (nx < 0 || nx >= FIRE_GRID || nz < 0 || nz >= FIRE_GRID) continue;
+          const nIdx = nz * FIRE_GRID + nx;
+          if (fireState[nIdx] !== 0) continue;
+          const bias = (dx * windX + dz * windZ) > 0 ? 0.62 : 0.28;
+          if (Math.random() < bias && activeFireCells.length < 620) {
+            fireState[nIdx] = 1;
+            fireFuel[nIdx] = 2.6 + Math.random() * 1.6;
+            activeFireCells.push({ idx: nIdx, cx: nx, cz: nz, spreadT: 0.42 + Math.random() * 0.5 });
           }
         }
       }
-      if (fireVis < FIRE_VIS_CAP - 1) {
-        tmpSphere.center.set(wx, wy + 8, wz); tmpSphere.radius = 16;
+
+      // Render LOW, CRISP, CONTINUOUS GROUND-HUGGING FLAME RIBBONS ONLY ALONG THE ADVANCING EDGE!
+      if (unburnedEdges > 0 && fireVis < FIRE_VIS_CAP - 4) {
+        tmpSphere.center.set(wx, wy + 2.5, wz); tmpSphere.radius = 10;
         if (camFrustum.intersectsSphere(tmpSphere)) {
-          const fuelH = Math.max(0.38, Math.min(1.35, fireFuel[idx] * 0.24));
-          dummy.position.set(wx + Math.sin(idx) * 3.5, wy - 0.6, wz + Math.cos(idx) * 3.5);
-          dummy.rotation.set(0, (idx * 1.17) % 6.28, 0);
-          dummy.scale.set(16.5, 19.0 * fuelH, 16.5);
-          dummy.updateMatrix();
-          fireConeInst.setMatrixAt(fireVis++, dummy.matrix);
+          const len = Math.max(0.01, Math.hypot(edgeNX, edgeNZ));
+          const ox = edgeNX / len, oz = edgeNZ / len; // Outward frontier normal toward green grass
+          const tx = -oz, tz = ox;                     // Tangent vector along the fire front line!
+          const intensity = Math.max(0.45, Math.min(1.15, fireFuel[idx] * 0.42));
+
+          // 3 overlapping low brushfire flame licks spaced cleanly along the tangent edge (2.2m - 4.0m tall!)
+          for (let s = -1; s <= 1; s++) {
+            const jitter = Math.sin(idx * 3.7 + s * 2.1) * 1.1;
+            const fx = wx + ox * 4.1 + tx * (s * 3.4 + jitter);
+            const fz = wz + oz * 4.1 + tz * (s * 3.4 + jitter);
+            const fy = getTerrainH(fx, fz) - 0.15;
+            const w = (3.4 + ((idx + s) & 3) * 0.45) * intensity;
+            const h = (2.2 + ((idx * 3 + s) & 3) * 0.55) * intensity;
+            dummy.position.set(fx, fy, fz);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(w, h, 1.0);
+            dummy.updateMatrix();
+            fireConeInst.setMatrixAt(fireVis++, dummy.matrix);
+          }
+
+          // Spawn rising glowing orange ember sparks along the active fire line!
+          if (Math.random() < 0.28 && embers.length < EMBER_CAP) {
+            embers.push({
+              x: wx + ox * 3.8 + (Math.random() - 0.5) * 6,
+              y: wy + 0.8 + Math.random() * 1.4,
+              z: wz + oz * 3.8 + (Math.random() - 0.5) * 6,
+              vx: windX * (4 + Math.random() * 5) + (Math.random() - 0.5) * 2.5,
+              vy: 3.5 + Math.random() * 5.0,
+              vz: windZ * (4 + Math.random() * 5) + (Math.random() - 0.5) * 2.5,
+              life: 0.9 + Math.random() * 1.2,
+            });
+          }
         }
       }
-      if (fireFuel[idx] <= 0) { fireState[idx] = 2; activeFireCells.splice(i, 1); }
+
+      if (fireFuel[idx] <= 0) {
+        fireState[idx] = 2;
+        paintSurface(wx, wz, 7.6, 'char', 0);
+        activeFireCells.splice(i, 1);
+      }
     }
-    fireConeInst.count = fireVis;
-    fireConeInst.instanceMatrix.needsUpdate = true;
 
     // Step Open-Source Rapier3D WASM Rigid-Body Physics World!
     phys.step(dt);
 
-    // Collapsing Buildings & Rapier3D Dynamic Falling Trees
+    // Collapsing Buildings & Rapier3D Dynamic Falling Trees (Burning trees flare up tall!)
     for (const b of S.buildings) {
       if (!b.collapsing || b.dead) continue;
       b.collapseT += dt;
@@ -1972,10 +2058,21 @@ function tick(now) {
     for (const tr of S.trees) {
       if (tr.burning && tr.state === 'stand') {
         tr.burnT -= dt;
-        if (Math.random() < 0.08) spawnSmoke(tr.x, tr.y + 7, tr.z, 9, false, 2.0);
+        if (Math.random() < 0.08) spawnSmoke(tr.x, tr.y + 8, tr.z, 9.5, false, 2.2);
+        // Burning trees get tall dramatic localized crown flames (7.5m-10.5m)!
+        if (fireVis < FIRE_VIS_CAP - 2) {
+          tmpSphere.center.set(tr.x, tr.y + 5, tr.z); tmpSphere.radius = 10;
+          if (camFrustum.intersectsSphere(tmpSphere)) {
+            dummy.position.set(tr.x, tr.y + 1.2, tr.z);
+            dummy.rotation.set(0, 0, 0);
+            dummy.scale.set(5.4 * tr.s, 8.8 * tr.s, 1.0);
+            dummy.updateMatrix();
+            fireConeInst.setMatrixAt(fireVis++, dummy.matrix);
+          }
+        }
         if (tr.burnT <= 0) {
           tr.state = 'fall'; tr.burning = false; S.destroyedTrees++;
-          igniteGrass(tr.x, tr.z, 16);
+          igniteGrass(tr.x, tr.z, 14);
           phys.spawnFallingTreeBody(tr, windX * 8, 3, windZ * 8);
         }
       }
@@ -1984,7 +2081,6 @@ function tick(now) {
         const q = tr.physBody.rotation();
         if (!tr.quat) tr.quat = new THREE.Quaternion();
         tr.quat.set(q.x, q.y, q.z, q.w);
-        // Offset trunk base from rigid-body center of mass along rotated local -Y axis!
         tmpOff.set(0, -tr.physHalfH, 0).applyQuaternion(tr.quat);
         tr.x = p.x + tmpOff.x;
         tr.y = p.y + tmpOff.y;
@@ -1999,6 +2095,29 @@ function tick(now) {
         natureDirty = true;
       }
     }
+    fireConeInst.count = fireVis;
+    fireConeInst.instanceMatrix.needsUpdate = true;
+
+    // Update Rising Glowing Wildfire Ember Sparks!
+    let ec = 0;
+    for (let i = embers.length - 1; i >= 0; i--) {
+      const em = embers[i];
+      em.life -= dt;
+      if (em.life <= 0) { embers.splice(i, 1); continue; }
+      em.x += (em.vx + Math.sin(S.elapsed * 9 + i) * 1.5) * dt;
+      em.y += em.vy * dt;
+      em.z += (em.vz + Math.cos(S.elapsed * 8 + i) * 1.5) * dt;
+      if (ec < EMBER_CAP) {
+        const sc = Math.min(1.0, em.life * 1.5) * 1.1;
+        dummy.position.set(em.x, em.y, em.z);
+        dummy.rotation.set(S.elapsed * 5 + i, i, 0);
+        dummy.scale.setScalar(sc);
+        dummy.updateMatrix();
+        emberInst.setMatrixAt(ec++, dummy.matrix);
+      }
+    }
+    emberInst.count = ec;
+    emberInst.instanceMatrix.needsUpdate = true;
     if (natureDirty) { syncNatureInstanced(true); natureDirty = false; }
 
     // ==================== SMART SECTOR-SWEEP HEATMAP AI + ANTI-CLIPPING COLLISION PHYSICS ====================
